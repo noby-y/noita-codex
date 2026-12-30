@@ -3,10 +3,9 @@
 This is a cross-platform Noita database builder and explorer for entities, components, and spells across vanilla game files and mods.
 
 ## Download
-- Windows: [noita-codex.exe]
-- Linux: [noita-codex]
-  - unzip the folder and run `install.sh` if you 
-  want to add Noita Codex to your desktop app list
+- Windows: [noita-codex.exe](https://github.com/noby-y/noita-codex/releases/latest/download/noita-codex.exe)
+- Linux: [noita-codex.zip](https://github.com/noby-y/noita-codex/releases/latest/download/noita-codex-linux.zip)
+  - run `install.sh` after unzipping the folder if you want to add Noita Codex to your desktop app list, otherwise just launch the app
 
 ## Demo
 
