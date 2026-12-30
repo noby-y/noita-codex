@@ -9,7 +9,9 @@ This is a cross-platform Noita database builder and explorer for entities, compo
 
 ## Demo
 
-[Demo](./assets/demo.mp4)
+<p align="center">
+  <video src="./assets/demo.mp4" width="80%" controls></video>
+</p>
 
 ## Overview
 - **Vanilla & Mod databases**: Builds separate SQLite databases for unpacked vanilla `data/` and individual mods, merging them at runtime.
