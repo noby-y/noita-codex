@@ -1,5 +1,6 @@
 //! Noita Codex — cross-platform desktop SQLite database builder and explorer for Noita
 //! entities, components, and spells.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod adv_query;
 mod comp_docs;
