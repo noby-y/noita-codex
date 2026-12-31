@@ -465,6 +465,17 @@ pub fn matches_op(val: &AttrValue, op: FilterOp, raw_target: &str) -> bool {
     }
 
     let lhs_s = val.display_str();
+    if target.contains('*') {
+        return match op {
+            FilterOp::Eq => crate::adv_query::smartcase_glob_match(&lhs_s, &target, true),
+            FilterOp::Neq => !crate::adv_query::smartcase_glob_match(&lhs_s, &target, true),
+            FilterOp::Contains => crate::adv_query::smartcase_glob_match(&lhs_s, &target, false),
+            FilterOp::Lt => lhs_s < target,
+            FilterOp::Le => lhs_s <= target,
+            FilterOp::Gt => lhs_s > target,
+            FilterOp::Ge => lhs_s >= target,
+        };
+    }
     match op {
         FilterOp::Eq => lhs_s.eq_ignore_ascii_case(&target),
         FilterOp::Neq => !lhs_s.eq_ignore_ascii_case(&target),

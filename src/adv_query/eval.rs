@@ -8,7 +8,72 @@ use crate::comp_docs::{META_ENABLED, META_TAGS};
 use crate::db::{AttrValue, IndexedComponent, IndexedEntity, IndexedSpell, NoitaIndex};
 use crate::query::{EntityQueryOutput, EntityQueryResult};
 
+fn glob_match_chars(text: &[char], pat: &[char]) -> bool {
+    let (mut ti, mut pi) = (0usize, 0usize);
+    let (mut star_pi, mut star_ti) = (None, 0usize);
+    while ti < text.len() {
+        if pi < pat.len() && pat[pi] == '*' {
+            star_pi = Some(pi);
+            star_ti = ti;
+            pi += 1;
+        } else if pi < pat.len() && text[ti] == pat[pi] {
+            ti += 1;
+            pi += 1;
+        } else if let Some(sp) = star_pi {
+            star_ti += 1;
+            if star_ti > text.len() {
+                return false;
+            }
+            ti = star_ti;
+            pi = sp + 1;
+        } else {
+            return false;
+        }
+    }
+    while pi < pat.len() && pat[pi] == '*' {
+        pi += 1;
+    }
+    pi == pat.len()
+}
+
+/// Evaluates smartcase `*` wildcard matching against `lhs` (`anchored = true` for `=`, `false` for `has`).
+pub fn smartcase_glob_match(lhs: &str, pattern: &str, anchored: bool) -> bool {
+    let case_sensitive = pattern.chars().any(|c| c.is_uppercase());
+    let text: Vec<char> = if case_sensitive {
+        lhs.chars().collect()
+    } else {
+        lhs.to_lowercase().chars().collect()
+    };
+    let mut pat: Vec<char> = if case_sensitive {
+        pattern.chars().collect()
+    } else {
+        pattern.to_lowercase().chars().collect()
+    };
+    if !anchored {
+        let mut wrapped = Vec::with_capacity(pat.len() + 2);
+        wrapped.push('*');
+        wrapped.extend(pat);
+        wrapped.push('*');
+        pat = wrapped;
+    }
+    glob_match_chars(&text, &pat)
+}
+
+/// Matches a component, attribute, or scope-key name against an exact name or `*` wildcard pattern.
+pub fn matches_name_pattern(candidate: &str, pattern: &str) -> bool {
+    if !pattern.contains('*') {
+        candidate == pattern
+    } else if pattern == "*" {
+        true
+    } else {
+        smartcase_glob_match(candidate, pattern, true)
+    }
+}
+
 fn smartcase_eq(lhs: &str, target: &str) -> bool {
+    if target.contains('*') {
+        return smartcase_glob_match(lhs, target, true);
+    }
     if target.chars().any(|c| c.is_uppercase()) {
         lhs == target
     } else {
@@ -17,6 +82,9 @@ fn smartcase_eq(lhs: &str, target: &str) -> bool {
 }
 
 fn smartcase_contains(lhs: &str, target: &str) -> bool {
+    if target.contains('*') {
+        return smartcase_glob_match(lhs, target, false);
+    }
     if target.chars().any(|c| c.is_uppercase()) {
         lhs.contains(target)
     } else {
@@ -127,6 +195,8 @@ struct BindEnv {
     // Unaliased positive (`=` / `has`) claims: `(comp_type, attr, comp_vec_idx)` so repeated
     // conditions on the same attribute default to matching distinct component instances.
     attr_claims: Vec<(String, String, usize)>,
+    // Resolved attribute names for wildcard attribute queries: `(comp_type, alias_key, attr_pat, actual_attr)`.
+    matched_attrs: Vec<(String, usize, String, String)>,
 }
 
 impl BindEnv {
@@ -134,6 +204,7 @@ impl BindEnv {
         Self {
             entries: Vec::new(),
             attr_claims: Vec::new(),
+            matched_attrs: Vec::new(),
         }
     }
 
@@ -181,6 +252,19 @@ impl BindEnv {
             .collect()
     }
 
+    fn get_matched_attr(
+        &self,
+        comp_type: &str,
+        alias: Option<usize>,
+        attr_pat: &str,
+    ) -> Option<&str> {
+        let ak = Self::alias_key(alias);
+        self.matched_attrs
+            .iter()
+            .find(|(ct, a, ap, _)| *a == ak && ct == comp_type && ap == attr_pat)
+            .map(|(_, _, _, resolved)| resolved.as_str())
+    }
+
     fn with_binding(&self, comp_type: &str, alias: Option<usize>, comp_vec_idx: usize) -> Self {
         let mut next = self.clone();
         let ak = Self::alias_key(alias);
@@ -208,6 +292,32 @@ impl BindEnv {
         }
         next
     }
+
+    fn with_matched_attr(
+        mut self,
+        comp_type: &str,
+        alias: Option<usize>,
+        attr_pat: &str,
+        resolved_attr: String,
+    ) -> Self {
+        let ak = Self::alias_key(alias);
+        if let Some(slot) = self
+            .matched_attrs
+            .iter_mut()
+            .find(|(ct, a, ap, _)| *a == ak && ct == comp_type && ap == attr_pat)
+        {
+            slot.3 = resolved_attr;
+        } else {
+            self.matched_attrs.push((
+                comp_type.to_string(),
+                ak,
+                attr_pat.to_string(),
+                resolved_attr,
+            ));
+            self.matched_attrs.sort();
+        }
+        self
+    }
 }
 
 fn push_unique_env(out: &mut Vec<BindEnv>, env: BindEnv) {
@@ -224,6 +334,50 @@ struct EvalEntity<'a> {
     comps: Vec<&'a IndexedComponent>,
 }
 
+fn comp_matches_attr_pattern(
+    comp: &IndexedComponent,
+    attr_pattern: &str,
+    op: AdvCmpOp,
+    value: &str,
+    literal_empty: bool,
+) -> Option<String> {
+    if !attr_pattern.contains('*') {
+        let av = read_comp_attr(comp, attr_pattern);
+        return eval_attr_val(&av, op, value, literal_empty).then(|| attr_pattern.to_string());
+    }
+    if matches_name_pattern(META_ENABLED, attr_pattern) {
+        let av = comp.enabled.map(AttrValue::Int).unwrap_or(AttrValue::Empty);
+        if (literal_empty || op != AdvCmpOp::Neq || !av.is_empty())
+            && eval_attr_val(&av, op, value, literal_empty)
+        {
+            return Some(META_ENABLED.to_string());
+        }
+    }
+    if matches_name_pattern(META_TAGS, attr_pattern) {
+        let av = comp
+            .tags
+            .as_ref()
+            .map(|s| AttrValue::Text(s.clone()))
+            .unwrap_or(AttrValue::Empty);
+        if (literal_empty || op != AdvCmpOp::Neq || !av.is_empty())
+            && eval_attr_val(&av, op, value, literal_empty)
+        {
+            return Some(META_TAGS.to_string());
+        }
+    }
+    for a in &comp.attrs {
+        if matches_name_pattern(&a.path, attr_pattern) {
+            if !literal_empty && op == AdvCmpOp::Neq && a.value.is_empty() {
+                continue;
+            }
+            if eval_attr_val(&a.value, op, value, literal_empty) {
+                return Some(a.path.clone());
+            }
+        }
+    }
+    None
+}
+
 fn solve_comp_presence(
     comps: &[&IndexedComponent],
     comp_type: &str,
@@ -233,7 +387,7 @@ fn solve_comp_presence(
     if let Some(bound_idx) = env.get(comp_type, alias) {
         if comps
             .get(bound_idx)
-            .map(|c| c.comp_type == *comp_type)
+            .map(|c| matches_name_pattern(&c.comp_type, comp_type))
             .unwrap_or(false)
         {
             vec![env.clone()]
@@ -243,7 +397,7 @@ fn solve_comp_presence(
     } else {
         let mut out = Vec::new();
         for (ci, comp) in comps.iter().enumerate() {
-            if comp.comp_type == *comp_type && !env.is_comp_used(comp_type, ci) {
+            if matches_name_pattern(&comp.comp_type, comp_type) && !env.is_comp_used(comp_type, ci) {
                 push_unique_env(&mut out, env.with_binding(comp_type, alias, ci));
             }
         }
@@ -262,18 +416,30 @@ fn solve_comp_attr(
     literal_empty: bool,
     env: &BindEnv,
 ) -> Vec<BindEnv> {
+    let record_match = |mut next: BindEnv, resolved_attr: String| -> BindEnv {
+        if attr.contains('*') {
+            next = next.with_matched_attr(comp_type, alias, attr, resolved_attr);
+        }
+        next
+    };
+
     if alias.is_none() && matches!(op, AdvCmpOp::Eq | AdvCmpOp::Has) {
         if env.has_attr_claim(comp_type, attr) {
             // Same attribute matched again without #N: bind to a distinct component instance.
             let mut out = Vec::new();
             for (ci, comp) in comps.iter().enumerate() {
-                if comp.comp_type == *comp_type
+                if matches_name_pattern(&comp.comp_type, comp_type)
                     && !env.is_comp_used_explicitly(comp_type, ci)
                     && !env.is_attr_claimed(comp_type, attr, ci)
                 {
-                    let av = read_comp_attr(comp, attr);
-                    if eval_attr_val(&av, op, value, literal_empty) {
-                        push_unique_env(&mut out, env.with_attr_claim(comp_type, attr, ci));
+                    if let Some(matched_attr) =
+                        comp_matches_attr_pattern(comp, attr, op, value, literal_empty)
+                    {
+                        let next = record_match(
+                            env.with_attr_claim(comp_type, attr, ci),
+                            matched_attr,
+                        );
+                        push_unique_env(&mut out, next);
                     }
                 }
             }
@@ -281,19 +447,29 @@ fn solve_comp_attr(
         }
         if let Some(bound_idx) = env.get(comp_type, None) {
             if let Some(comp) = comps.get(bound_idx) {
-                let av = read_comp_attr(comp, attr);
-                if eval_attr_val(&av, op, value, literal_empty) {
-                    return vec![env.with_attr_claim(comp_type, attr, bound_idx)];
+                if let Some(matched_attr) =
+                    comp_matches_attr_pattern(comp, attr, op, value, literal_empty)
+                {
+                    let next = record_match(
+                        env.with_attr_claim(comp_type, attr, bound_idx),
+                        matched_attr,
+                    );
+                    return vec![next];
                 }
             }
             return Vec::new();
         }
         let mut out = Vec::new();
         for (ci, comp) in comps.iter().enumerate() {
-            if comp.comp_type == *comp_type && !env.is_comp_used_explicitly(comp_type, ci) {
-                let av = read_comp_attr(comp, attr);
-                if eval_attr_val(&av, op, value, literal_empty) {
-                    push_unique_env(&mut out, env.with_attr_claim(comp_type, attr, ci));
+            if matches_name_pattern(&comp.comp_type, comp_type)
+                && !env.is_comp_used_explicitly(comp_type, ci)
+            {
+                if let Some(matched_attr) =
+                    comp_matches_attr_pattern(comp, attr, op, value, literal_empty)
+                {
+                    let next =
+                        record_match(env.with_attr_claim(comp_type, attr, ci), matched_attr);
+                    push_unique_env(&mut out, next);
                 }
             }
         }
@@ -302,19 +478,25 @@ fn solve_comp_attr(
 
     if let Some(bound_idx) = env.get(comp_type, alias) {
         if let Some(comp) = comps.get(bound_idx) {
-            let av = read_comp_attr(comp, attr);
-            if eval_attr_val(&av, op, value, literal_empty) {
-                return vec![env.clone()];
+            if let Some(matched_attr) =
+                comp_matches_attr_pattern(comp, attr, op, value, literal_empty)
+            {
+                return vec![record_match(env.clone(), matched_attr)];
             }
         }
         Vec::new()
     } else {
         let mut out = Vec::new();
         for (ci, comp) in comps.iter().enumerate() {
-            if comp.comp_type == *comp_type && !env.is_comp_used(comp_type, ci) {
-                let av = read_comp_attr(comp, attr);
-                if eval_attr_val(&av, op, value, literal_empty) {
-                    push_unique_env(&mut out, env.with_binding(comp_type, alias, ci));
+            if matches_name_pattern(&comp.comp_type, comp_type)
+                && !env.is_comp_used(comp_type, ci)
+            {
+                if let Some(matched_attr) =
+                    comp_matches_attr_pattern(comp, attr, op, value, literal_empty)
+                {
+                    let next =
+                        record_match(env.with_binding(comp_type, alias, ci), matched_attr);
+                    push_unique_env(&mut out, next);
                 }
             }
         }
@@ -502,14 +684,7 @@ pub fn evaluate_advanced_query(
                         let vals: Vec<String> = claimed
                             .into_iter()
                             .filter_map(|ci| ev.comps.get(ci).copied())
-                            .map(|comp| {
-                                let av = read_comp_attr(comp, &col.attr);
-                                if av.is_empty() {
-                                    "\"\"".to_string()
-                                } else {
-                                    av.display_str()
-                                }
-                            })
+                            .map(|comp| format_comp_col_cell(comp, col, best_env))
                             .collect();
                         matched_values.push(vals.join(", "));
                         continue;
@@ -518,14 +693,14 @@ pub fn evaluate_advanced_query(
                 let comp_opt = best_env
                     .get(&col.comp_type, col.alias)
                     .and_then(|ci| ev.comps.get(ci).copied())
-                    .or_else(|| ev.comps.iter().copied().find(|c| c.comp_type == col.comp_type));
+                    .or_else(|| {
+                        ev.comps
+                            .iter()
+                            .copied()
+                            .find(|c| matches_name_pattern(&c.comp_type, &col.comp_type))
+                    });
                 let val_str = if let Some(comp) = comp_opt {
-                    let av = read_comp_attr(comp, &col.attr);
-                    if av.is_empty() {
-                        "\"\"".to_string()
-                    } else {
-                        av.display_str()
-                    }
+                    format_comp_col_cell(comp, col, best_env)
                 } else {
                     String::new()
                 };
@@ -543,6 +718,27 @@ pub fn evaluate_advanced_query(
         active_columns,
         parked_count: 0,
         status_warning: None,
+    }
+}
+
+fn format_comp_col_cell(comp: &IndexedComponent, col: &AdvColSpec, env: &BindEnv) -> String {
+    if col.attr.contains('*') {
+        if let Some(resolved_attr) = env.get_matched_attr(&col.comp_type, col.alias, &col.attr) {
+            let av = read_comp_attr(comp, resolved_attr);
+            let val_s = if av.is_empty() {
+                "\"\"".to_string()
+            } else {
+                av.display_str()
+            };
+            return format!("{resolved_attr}: {val_s}");
+        }
+        return String::new();
+    }
+    let av = read_comp_attr(comp, &col.attr);
+    if av.is_empty() {
+        "\"\"".to_string()
+    } else {
+        av.display_str()
     }
 }
 
@@ -699,17 +895,20 @@ fn solve_spell_expr(
             _ => solve_comp_presence(created_comps, comp_type, *alias, env),
         },
         AdvExpr::SpellScopePresence { scope, key } => bool_res(match scope.as_str() {
-            "c" | "shot_effects" | "global" => {
-                sp.effects.iter().any(|e| e.scope == *scope && e.key == *key)
-            }
-            "spell" => sp.properties.contains_key(key),
-            "projectile" => sp.projectiles.iter().any(|p| match key.as_str() {
-                "entity_file" => p.entity_file.is_some(),
-                "draw_count" => p.draw_count.is_some(),
-                "delay_frames" => p.delay_frames.is_some(),
-                "kind" => !p.kind.is_empty(),
-                "expression" => !p.expression.is_empty(),
-                _ => false,
+            "c" | "shot_effects" | "global" => sp
+                .effects
+                .iter()
+                .any(|e| e.scope == *scope && matches_name_pattern(&e.key, key)),
+            "spell" => sp
+                .properties
+                .keys()
+                .any(|k| matches_name_pattern(k, key)),
+            "projectile" => sp.projectiles.iter().any(|p| {
+                (matches_name_pattern("entity_file", key) && p.entity_file.is_some())
+                    || (matches_name_pattern("draw_count", key) && p.draw_count.is_some())
+                    || (matches_name_pattern("delay_frames", key) && p.delay_frames.is_some())
+                    || (matches_name_pattern("kind", key) && !p.kind.is_empty())
+                    || (matches_name_pattern("expression", key) && !p.expression.is_empty())
             }),
             _ => false,
         }),
@@ -726,7 +925,7 @@ fn solve_spell_expr(
                 let matching: Vec<_> = sp
                     .effects
                     .iter()
-                    .filter(|e| e.scope == *comp_type && e.key == *attr)
+                    .filter(|e| e.scope == *comp_type && matches_name_pattern(&e.key, attr))
                     .collect();
                 if let Some(req_op) = effect_op {
                     if value.is_empty() && !*literal_empty {
@@ -806,8 +1005,16 @@ fn solve_spell_expr(
                 })
             }
             "spell" => {
-                let raw = sp.properties.get(attr).map(String::as_str).unwrap_or("");
-                bool_res(eval_str_op(raw, *op, value, *literal_empty))
+                if !attr.contains('*') {
+                    let raw = sp.properties.get(attr).map(String::as_str).unwrap_or("");
+                    bool_res(eval_str_op(raw, *op, value, *literal_empty))
+                } else {
+                    bool_res(sp.properties.iter().any(|(k, v)| {
+                        matches_name_pattern(k, attr)
+                            && (*literal_empty || *op != AdvCmpOp::Neq || !v.is_empty())
+                            && eval_str_op(v, *op, value, *literal_empty)
+                    }))
+                }
             }
             "projectile" => {
                 if *literal_empty {
@@ -818,35 +1025,42 @@ fn solve_spell_expr(
                         _ => false,
                     });
                 }
+                let check_proj_field = |field_name: &str, av: &AttrValue| -> bool {
+                    if *op == AdvCmpOp::Neq && av.is_empty() && attr.contains('*') {
+                        return false;
+                    }
+                    let name_ok = if attr.is_empty() {
+                        field_name == "entity_file"
+                    } else {
+                        matches_name_pattern(field_name, attr)
+                    };
+                    name_ok && eval_attr_val(av, *op, value, false)
+                };
                 bool_res(
                     sp.projectiles.iter().any(|p| {
-                        let av = match attr.as_str() {
-                            "" | "entity_file" => AttrValue::Text(
-                                p.entity_file
-                                    .as_deref()
-                                    .unwrap_or(&p.expression)
-                                    .to_string(),
-                            ),
-                            "kind" => AttrValue::Text(p.kind.clone()),
-                            "expression" => AttrValue::Text(p.expression.clone()),
-                            "draw_count" => p
-                                .draw_count
-                                .map(AttrValue::Int)
-                                .unwrap_or(AttrValue::Empty),
-                            "delay_frames" => p
-                                .delay_frames
-                                .map(AttrValue::Int)
-                                .unwrap_or(AttrValue::Empty),
-                            _ => AttrValue::Empty,
-                        };
-                        eval_attr_val(&av, *op, value, false)
+                        let ef = AttrValue::Text(
+                            p.entity_file
+                                .as_deref()
+                                .unwrap_or(&p.expression)
+                                .to_string(),
+                        );
+                        let kind = AttrValue::Text(p.kind.clone());
+                        let expr = AttrValue::Text(p.expression.clone());
+                        let dc = p.draw_count.map(AttrValue::Int).unwrap_or(AttrValue::Empty);
+                        let df = p
+                            .delay_frames
+                            .map(AttrValue::Int)
+                            .unwrap_or(AttrValue::Empty);
+                        check_proj_field("entity_file", &ef)
+                            || check_proj_field("kind", &kind)
+                            || check_proj_field("expression", &expr)
+                            || check_proj_field("draw_count", &dc)
+                            || check_proj_field("delay_frames", &df)
                     }) || sp.related_projectiles.iter().any(|(rel_f, cnt)| {
-                        let av = match attr.as_str() {
-                            "" | "entity_file" => AttrValue::Text(rel_f.clone()),
-                            "draw_count" => cnt.map(AttrValue::Int).unwrap_or(AttrValue::Empty),
-                            _ => AttrValue::Empty,
-                        };
-                        eval_attr_val(&av, *op, value, false)
+                        let ef = AttrValue::Text(rel_f.clone());
+                        let dc = cnt.map(AttrValue::Int).unwrap_or(AttrValue::Empty);
+                        check_proj_field("entity_file", &ef)
+                            || check_proj_field("draw_count", &dc)
                     }),
                 )
             }
@@ -880,15 +1094,31 @@ fn spell_column_value(
         "c" | "shot_effects" | "global" => sp
             .effects
             .iter()
-            .filter(|e| e.scope == col.comp_type && e.key == col.attr)
-            .map(format_spell_eff)
+            .filter(|e| e.scope == col.comp_type && matches_name_pattern(&e.key, &col.attr))
+            .map(|e| {
+                if col.attr.contains('*') {
+                    format!("{}: {}", e.key, format_spell_eff(e))
+                } else {
+                    format_spell_eff(e)
+                }
+            })
             .collect::<Vec<_>>()
             .join(", "),
-        "spell" => sp
-            .properties
-            .get(&col.attr)
-            .cloned()
-            .unwrap_or_default(),
+        "spell" => {
+            if !col.attr.contains('*') {
+                sp.properties
+                    .get(&col.attr)
+                    .cloned()
+                    .unwrap_or_default()
+            } else {
+                sp.properties
+                    .iter()
+                    .filter(|(k, _)| matches_name_pattern(k, &col.attr))
+                    .map(|(k, v)| format!("{k}: {v}"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            }
+        }
         "projectile" => sp
             .projectiles
             .first()
@@ -902,6 +1132,11 @@ fn spell_column_value(
                 "expression" => p.expression.clone(),
                 "draw_count" => p.draw_count.map(|n| n.to_string()).unwrap_or_default(),
                 "delay_frames" => p.delay_frames.map(|n| n.to_string()).unwrap_or_default(),
+                pat if pat.contains('*') => p
+                    .entity_file
+                    .as_deref()
+                    .unwrap_or(&p.expression)
+                    .to_string(),
                 _ => String::new(),
             })
             .or_else(|| {
@@ -910,6 +1145,7 @@ fn spell_column_value(
                     .map(|(f, cnt)| match col.attr.as_str() {
                         "" | "entity_file" => f.clone(),
                         "draw_count" => cnt.map(|n| n.to_string()).unwrap_or_default(),
+                        pat if pat.contains('*') => f.clone(),
                         _ => String::new(),
                     })
             })
@@ -927,12 +1163,7 @@ fn spell_column_value(
                     let mut vals = Vec::new();
                     for ci in claimed {
                         if let Some(comp) = created_comps.get(ci).copied() {
-                            let av = read_comp_attr(comp, &col.attr);
-                            let s = if av.is_empty() {
-                                "\"\"".to_string()
-                            } else {
-                                av.display_str()
-                            };
+                            let s = format_comp_col_cell(comp, col, best_env);
                             if !vals.contains(&s) {
                                 vals.push(s);
                             }
@@ -948,15 +1179,10 @@ fn spell_column_value(
                     created_comps
                         .iter()
                         .copied()
-                        .find(|c| c.comp_type == col.comp_type)
+                        .find(|c| matches_name_pattern(&c.comp_type, &col.comp_type))
                 })
             {
-                let av = read_comp_attr(comp, &col.attr);
-                if av.is_empty() {
-                    "\"\"".to_string()
-                } else {
-                    av.display_str()
-                }
+                format_comp_col_cell(comp, col, best_env)
             } else {
                 String::new()
             }

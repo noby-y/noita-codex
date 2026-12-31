@@ -11,7 +11,10 @@ mod parser;
 mod types;
 
 pub use autocomplete::{compute_completions, compute_spell_completions};
-pub use eval::{eval_str_op, evaluate_advanced_query, evaluate_advanced_spells};
+pub use eval::{
+    eval_str_op, evaluate_advanced_query, evaluate_advanced_spells, matches_name_pattern,
+    smartcase_glob_match,
+};
 pub use parser::parse_advanced_query_for;
 pub use types::{
     AdvCmpOp, AdvColSpec, AdvExpr, CompletionItem, CompletionKind, CompletionSet, EntityField,

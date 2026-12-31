@@ -1,5 +1,6 @@
 //! Smartcase context-aware autocomplete for Entity and Spell advanced queries.
 
+use super::eval::matches_name_pattern;
 use super::lexer::{lex_line, RawTok, RawTokKind};
 use super::types::{
     is_spell_scope, CompletionItem, CompletionKind, CompletionSet, EntityField, QueryDomain,
@@ -240,7 +241,55 @@ fn complete_component_attrs(
     let mut scored: Vec<(u8, CompletionItem)> = Vec::new();
     let mut seen = BTreeSet::new();
 
-    if let Some(attrs) = index.attrs_by_component.get(comp_name) {
+    if partial_attr.is_empty() || "*".starts_with(partial_attr) {
+        let wc_score = if partial_attr.starts_with('*') { 0 } else { 3 };
+        scored.push((
+            wc_score,
+            CompletionItem {
+                display: "*".to_string(),
+                insert_text: "* ".to_string(),
+                kind: CompletionKind::Attribute,
+                doc_type: Some("wildcard".to_string()),
+                doc_default: None,
+                doc_comment: Some("Match any attribute on this component".to_string()),
+            },
+        ));
+    }
+
+    if comp_name.contains('*') {
+        for ctype in &index.all_component_types {
+            if !matches_name_pattern(ctype, comp_name) {
+                continue;
+            }
+            if let Some(attrs) = index.attrs_by_component.get(ctype) {
+                for a in attrs {
+                    if let Some(score) = smartcase_match_score(a, partial_attr) {
+                        if seen.insert(a.clone()) {
+                            let leaf = docs.lookup_attr_doc(ctype, a);
+                            let doc_type =
+                                leaf.map(|l| l.raw_type.clone()).filter(|s| !s.is_empty());
+                            let doc_default = leaf
+                                .map(|l| l.default_display())
+                                .filter(|s| !s.is_empty());
+                            let doc_comment =
+                                leaf.map(|l| l.comment.clone()).filter(|s| !s.is_empty());
+                            scored.push((
+                                score,
+                                CompletionItem {
+                                    display: a.clone(),
+                                    insert_text: format!("{a} "),
+                                    kind: CompletionKind::Attribute,
+                                    doc_type,
+                                    doc_default,
+                                    doc_comment,
+                                },
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+    } else if let Some(attrs) = index.attrs_by_component.get(comp_name) {
         for a in attrs {
             if let Some(score) = smartcase_match_score(a, partial_attr) {
                 if seen.insert(a.clone()) {
@@ -410,6 +459,22 @@ pub fn compute_completions(
         }
     }
 
+    if cur_token.is_empty() || "*:".starts_with(cur_token) {
+        let wc_score = if cur_token.starts_with('*') { 0 } else { 3 };
+        scored.push((
+            wc_score,
+            2,
+            CompletionItem {
+                display: "*:".to_string(),
+                insert_text: "*:".to_string(),
+                kind: CompletionKind::Component,
+                doc_type: Some("wildcard".to_string()),
+                doc_default: None,
+                doc_comment: Some("Wildcard: match any component".to_string()),
+            },
+        ));
+    }
+
     for ctype in &index.all_component_types {
         if let Some(score) = smartcase_match_score(ctype, cur_token) {
             scored.push((
@@ -524,6 +589,20 @@ pub fn compute_spell_completions(
             }
 
             let mut scored: Vec<(u8, CompletionItem)> = Vec::new();
+            if partial_attr.is_empty() || "*".starts_with(partial_attr) {
+                let wc_score = if partial_attr.starts_with('*') { 0 } else { 3 };
+                scored.push((
+                    wc_score,
+                    CompletionItem {
+                        display: "*".to_string(),
+                        insert_text: "* ".to_string(),
+                        kind: CompletionKind::Attribute,
+                        doc_type: Some("wildcard".to_string()),
+                        doc_default: None,
+                        doc_comment: Some("Match any key in this scope".to_string()),
+                    },
+                ));
+            }
             for k in keys {
                 if let Some(score) = smartcase_match_score(&k, partial_attr) {
                     scored.push((
@@ -645,6 +724,22 @@ pub fn compute_spell_completions(
                 ),
             ));
         }
+    }
+
+    if cur_token.is_empty() || "*:".starts_with(cur_token) {
+        let wc_score = if cur_token.starts_with('*') { 0 } else { 3 };
+        scored.push((
+            wc_score,
+            3,
+            CompletionItem {
+                display: "*:".to_string(),
+                insert_text: "*:".to_string(),
+                kind: CompletionKind::Component,
+                doc_type: Some("wildcard".to_string()),
+                doc_default: None,
+                doc_comment: Some("Wildcard: match any created-entity component".to_string()),
+            },
+        ));
     }
 
     for ctype in &index.all_component_types {
