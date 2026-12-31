@@ -39,7 +39,6 @@ pub struct AppContext<'a> {
     pub updated_entity_groups: Option<BTreeMap<String, BTreeSet<String>>>,
     pub updated_spell_groups: Option<BTreeMap<String, BTreeSet<String>>>,
     pub reload_index_requested: bool,
-    pub clear_sprites_requested: bool,
 }
 
 /// Object-safe interface implemented by every tabbable tool or view in the workspace.

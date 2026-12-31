@@ -642,13 +642,10 @@ impl ExplorerDomain for SpellDomain {
             return;
         };
 
-        let show_sprites = !ctx.config.disable_sprites;
         ui.horizontal(|ui| {
-            if show_sprites {
-                if let Some(vfs) = ctx.vfs {
-                    if let Some(tex) = ctx.sprites.get_sprite(ui.ctx(), vfs, &sp.sprite) {
-                        ui.image((tex.id(), fit_sprite_size(&tex, 48.0)));
-                    }
+            if let Some(vfs) = ctx.vfs {
+                if let Some(tex) = ctx.sprites.get_sprite(ui.ctx(), vfs, &sp.sprite) {
+                    ui.image((tex.id(), fit_sprite_size(&tex, 48.0)));
                 }
             }
             ui.vertical(|ui| {

@@ -389,7 +389,6 @@ impl<D: ExplorerDomain + 'static> WorkspaceTool for ExplorerTab<D> {
         }
         ui.separator();
 
-        let show_sprites = !ctx.config.disable_sprites;
         let full_avail = ui.available_size();
         let layout = compute_split_layout(
             full_avail,
@@ -423,14 +422,11 @@ impl<D: ExplorerDomain + 'static> WorkspaceTool for ExplorerTab<D> {
                                         D::ID,
                                         "results_table",
                                         self.state.cached_cols.len(),
-                                        show_sprites,
                                     ))
                                     .striped(true)
                                     .resizable(true)
-                                    .sense(egui::Sense::click());
-                                if show_sprites {
-                                    table = table.column(Column::exact(32.0));
-                                }
+                                    .sense(egui::Sense::click())
+                                    .column(Column::exact(32.0));
 
                                 if self.state.cached_cols.is_empty() {
                                     if tcols.secondary_remainder_when_empty {
@@ -481,11 +477,9 @@ impl<D: ExplorerDomain + 'static> WorkspaceTool for ExplorerTab<D> {
 
                                 table
                                     .header(26.0, |mut header| {
-                                        if show_sprites {
-                                            header.col(|ui| {
-                                                ui.strong("");
-                                            });
-                                        }
+                                        header.col(|ui| {
+                                            ui.strong("");
+                                        });
                                         header.col(|ui| {
                                             let active = (self.state.sort_col
                                                 == Some(ExplorerSortCol::Primary))
@@ -551,21 +545,19 @@ impl<D: ExplorerDomain + 'static> WorkspaceTool for ExplorerTab<D> {
                                                 );
                                                 row.set_selected(is_sel);
 
-                                                if show_sprites {
-                                                    row.col(|ui| {
-                                                        if let Some(tex) = self.domain.item_sprite(
-                                                            ui.ctx(),
-                                                            index,
-                                                            res.item_idx,
-                                                            ctx,
-                                                        ) {
-                                                            ui.image((
-                                                                tex.id(),
-                                                                fit_sprite_size(&tex, 20.0),
-                                                            ));
-                                                        }
-                                                    });
-                                                }
+                                                row.col(|ui| {
+                                                    if let Some(tex) = self.domain.item_sprite(
+                                                        ui.ctx(),
+                                                        index,
+                                                        res.item_idx,
+                                                        ctx,
+                                                    ) {
+                                                        ui.image((
+                                                            tex.id(),
+                                                            fit_sprite_size(&tex, 20.0),
+                                                        ));
+                                                    }
+                                                });
 
                                                 row.col(|ui| {
                                                     self.domain.render_primary_cell(

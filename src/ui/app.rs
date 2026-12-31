@@ -490,7 +490,6 @@ impl NoitaStudioApp {
             updated_entity_groups: None,
             updated_spell_groups: None,
             reload_index_requested: false,
-            clear_sprites_requested: false,
         };
         if let Some(tool) = self.tabs[dest_idx].tool_mut() {
             tool.on_navigate(&target, &mut ctx);
@@ -955,7 +954,6 @@ impl eframe::App for NoitaStudioApp {
                             updated_entity_groups: None,
                             updated_spell_groups: None,
                             reload_index_requested: false,
-                            clear_sprites_requested: false,
                         };
                         match self.top_view {
                             TopView::Settings => self.settings_tab.handle_action(other, &mut app_ctx),
@@ -1195,7 +1193,6 @@ impl eframe::App for NoitaStudioApp {
         let mut updated_entity_groups = None;
         let mut updated_spell_groups = None;
         let mut reload_index_requested = false;
-        let mut clear_sprites_requested = false;
 
         egui::CentralPanel::default().show(ctx, |ui| {
             let mut app_ctx = AppContext {
@@ -1209,7 +1206,6 @@ impl eframe::App for NoitaStudioApp {
                 updated_entity_groups: None,
                 updated_spell_groups: None,
                 reload_index_requested: false,
-                clear_sprites_requested: false,
             };
             match self.top_view {
                 TopView::Settings => self.settings_tab.ui(ui, &mut app_ctx),
@@ -1238,12 +1234,8 @@ impl eframe::App for NoitaStudioApp {
             updated_entity_groups = app_ctx.updated_entity_groups;
             updated_spell_groups = app_ctx.updated_spell_groups;
             reload_index_requested = app_ctx.reload_index_requested;
-            clear_sprites_requested = app_ctx.clear_sprites_requested;
         });
 
-        if clear_sprites_requested {
-            self.sprites.clear();
-        }
         if let Some(groups) = updated_entity_groups {
             if let Some(ref mut idx_arc) = self.index {
                 Arc::make_mut(idx_arc).groups = groups;

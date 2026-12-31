@@ -659,16 +659,12 @@ impl ExplorerDomain for EntityDomain {
             return;
         };
         let ent = &index.entities[e_idx];
-        let show_sprites = !ctx.config.disable_sprites;
-
         ui.horizontal(|ui| {
-            if show_sprites {
-                if let Some(tex) = ctx.sprites.get_entity_sprite(ui.ctx(), ctx.vfs, ent) {
-                    ui.image((
-                        tex.id(),
-                        crate::sprites::fit_sprite_size(&tex, 48.0),
-                    ));
-                }
+            if let Some(tex) = ctx.sprites.get_entity_sprite(ui.ctx(), ctx.vfs, ent) {
+                ui.image((
+                    tex.id(),
+                    crate::sprites::fit_sprite_size(&tex, 48.0),
+                ));
             }
             ui.vertical(|ui| {
                 ui.set_max_width(ui.available_width());

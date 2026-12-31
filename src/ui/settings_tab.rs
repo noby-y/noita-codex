@@ -787,20 +787,6 @@ impl WorkspaceTool for SettingsTab {
                 ui.add_space(6.0);
                 if ui
                     .checkbox(
-                        &mut ctx.config.disable_sprites,
-                        "Disable entity & spell sprites (saves memory)",
-                    )
-                    .changed()
-                {
-                    ctx.config.save();
-                    if ctx.config.disable_sprites {
-                        ctx.clear_sprites_requested = true;
-                    }
-                }
-
-                ui.add_space(4.0);
-                if ui
-                    .checkbox(
                         &mut ctx.config.show_titlebar_buttons,
                         "Show window titlebar buttons (minimize / maximize / close)",
                     )
