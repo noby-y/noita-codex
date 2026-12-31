@@ -5,7 +5,7 @@ This is a cross-platform Noita database builder and explorer for entities, compo
 ## Download
 - Windows: [noita-codex.exe](https://github.com/noby-y/noita-codex/releases/latest/download/noita-codex.exe)
 - Linux: [noita-codex.zip](https://github.com/noby-y/noita-codex/releases/latest/download/noita-codex-linux.zip)
-  - run `install.sh` after unzipping the folder if you want to add Noita Codex to your desktop app list, otherwise just launch the app
+  - run `install.sh` after unzipping the folder if you want to add Noita Codex to your desktop app list, otherwise just launch the app.
 
 ## Demo
 
@@ -39,6 +39,13 @@ VelocityComponent:
 - **Smartcase**: Matching is case-insensitive when the value is all lowercase, and case-sensitive if it contains any uppercase character.
 - **Numbers & Empty Values**: Numeric values compare numerically (`>`, `<=`, `=`, etc.); `""` matches explicitly empty attributes (`attr = ""` / `attr != ""`).
 - **Bare Text**: Unprefixed words or `"quoted phrases"` match names, display names, descriptions, keys/IDs, and tags.
+
+### Wildcards (`*`)
+Use `*` to match zero or more characters in component names, attribute names, spell scopes/keys, and comparison values (smartcase rules still apply):
+- `*:_tags has liquid` — entities with **any** component whose `_tags` contains `liquid`.
+- `ProjectileComponent:* has tiny.xml` — entities with `ProjectileComponent` where **any** attribute value contains `tiny.xml`.
+- `ProjectileComponent:damage has 0.*1` — matches values containing a substring starting with `0.`, any characters in between, and ending with `1`.
+- Partial patterns also work (e.g. `*Damage*:*`).
 
 ### Entities Queries
 - **Entity fields**: `name:`, `display_name:`, `desc:` (or `description:`), `tag:`, `file:`, `from:` (default operator is `has`, or specify one like `tag: = boss`).
