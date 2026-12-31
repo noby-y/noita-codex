@@ -5,6 +5,7 @@ This is a cross-platform Noita database builder and explorer for entities, compo
 ## Installation
 - Windows: [noita-codex.exe](https://github.com/noby-y/noita-codex/releases/latest/download/noita-codex.exe) - download and launch
 - Linux: [noita-codex.zip](https://github.com/noby-y/noita-codex/releases/latest/download/noita-codex-linux.zip) - run `install.sh` after unzipping the folder if you want to add Noita Codex to your desktop app list, otherwise just launch the app.
+  - If it fails to launch, you can try [noita-codex-alt](https://github.com/noby-y/noita-codex/releases/latest/download/noita-codex-alt). This is an alternative binary compiled for older `GLIBC` version. just replace the downloaded `noita-codex` with `noita-codex-alt` and rename it back to `noita-codex`
 
 Make sure to have unpacked `data.wak` (see: [Extracting data files](https://noita.wiki.gg/wiki/Modding#Extracting_data_files)).
 
