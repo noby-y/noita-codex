@@ -108,11 +108,11 @@ impl ExplorerDomain for SpellDomain {
     const EXPORT_TARGET: ExportTarget = ExportTarget::Spells;
     const TABLE_COLUMNS: ExplorerTableColumns = ExplorerTableColumns {
         primary_header: "Spell",
-        secondary_header: "Mana",
+        secondary_header: "Type",
         primary_width: 220.0,
         primary_min_width: 120.0,
-        secondary_width: 72.0,
-        secondary_min_width: 52.0,
+        secondary_width: 175.0,
+        secondary_min_width: 90.0,
         secondary_remainder_when_empty: false,
         filter_col_width: 135.0,
         filter_col_min_width: 75.0,
@@ -197,15 +197,7 @@ impl ExplorerDomain for SpellDomain {
         let sb = &index.spells[b.item_idx];
         let primary = match col {
             ExplorerSortCol::Primary => compare_cells(spell_title(sa), spell_title(sb), asc),
-            ExplorerSortCol::Secondary => match (sa.mana, sb.mana) {
-                (None, None) => Ordering::Equal,
-                (None, Some(_)) => Ordering::Greater,
-                (Some(_), None) => Ordering::Less,
-                (Some(ma), Some(mb)) => {
-                    let o = ma.total_cmp(&mb);
-                    if asc { o } else { o.reverse() }
-                }
-            },
+            ExplorerSortCol::Secondary => compare_cells(&sa.spell_type, &sb.spell_type, asc),
             ExplorerSortCol::FilterCol(cidx) => {
                 let va = a.matched_values.get(cidx).map(String::as_str).unwrap_or("");
                 let vb = b.matched_values.get(cidx).map(String::as_str).unwrap_or("");
@@ -253,12 +245,9 @@ impl ExplorerDomain for SpellDomain {
     }
 
     fn render_secondary_cell(&self, ui: &mut egui::Ui, index: &NoitaIndex, item_idx: usize) {
-        let mana_str = index.spells[item_idx]
-            .mana
-            .map(|m| m.to_string())
-            .unwrap_or_default();
+        let spell_type = &index.spells[item_idx].spell_type;
         ui.add(
-            egui::Label::new(RichText::new(mana_str).monospace())
+            egui::Label::new(RichText::new(spell_type).monospace().weak())
                 .selectable(false)
                 .truncate(),
         );
