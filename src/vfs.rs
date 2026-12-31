@@ -137,6 +137,7 @@ impl ModLayerInfo {
 #[derive(Debug, Clone)]
 pub struct LayeredVfs {
     pub vanilla_data_dir: Option<PathBuf>,
+    vanilla_is_data_root: bool,
     mod_layers: Vec<ModLayerInfo>,
     xml_index: BTreeMap<String, VirtualFile>,
     xml_index_lower: HashMap<String, String>,
@@ -145,9 +146,13 @@ pub struct LayeredVfs {
 impl LayeredVfs {
     pub fn scan(vanilla_data_dir: Option<PathBuf>, mod_layers: Vec<(PathBuf, String)>) -> Self {
         let mut xml_index = BTreeMap::new();
+        let vanilla_is_data_root = vanilla_data_dir
+            .as_deref()
+            .map(is_vanilla_data_root)
+            .unwrap_or(false);
 
         if let Some(ref vdir) = vanilla_data_dir {
-            Self::collect_vanilla_xml_tree(vdir, &mut xml_index);
+            Self::collect_vanilla_xml_tree(vdir, vanilla_is_data_root, &mut xml_index);
         }
 
         let vanilla_nested = vanilla_data_dir.as_ref().map(|v| v.join("data"));
@@ -175,13 +180,18 @@ impl LayeredVfs {
 
         Self {
             vanilla_data_dir,
+            vanilla_is_data_root,
             mod_layers: resolved_layers,
             xml_index,
             xml_index_lower,
         }
     }
 
-    fn collect_vanilla_xml_tree(root: &Path, out: &mut BTreeMap<String, VirtualFile>) {
+    fn collect_vanilla_xml_tree(
+        root: &Path,
+        is_data_root: bool,
+        out: &mut BTreeMap<String, VirtualFile>,
+    ) {
         if !root.exists() {
             return;
         }
@@ -201,7 +211,7 @@ impl LayeredVfs {
                     .unwrap_or(false)
                 {
                     if let Ok(rel) = path.strip_prefix(root) {
-                        let rel_norm = normalize_vanilla_rel_path(root, rel);
+                        let rel_norm = normalize_vanilla_rel_path(rel, is_data_root);
                         out.insert(
                             rel_norm.clone(),
                             VirtualFile {
@@ -318,13 +328,13 @@ impl LayeredVfs {
                 return Some(found);
             }
             if layer.scan_root != layer.root {
-                if let Some(found) = probe_root(&layer.scan_root, trimmed) {
+                if let Some(found) = probe_root(&layer.scan_root, trimmed, false) {
                     return Some(found);
                 }
             }
         }
         if let Some(ref vdir) = self.vanilla_data_dir {
-            return probe_root(vdir, trimmed);
+            return probe_root(vdir, trimmed, self.vanilla_is_data_root);
         }
         None
     }
@@ -350,8 +360,9 @@ impl LayeredVfs {
 
 pub fn default_vanilla_translations_csv(vanilla_data_dir: Option<&Path>) -> Option<PathBuf> {
     let vdir = vanilla_data_dir?;
+    let is_data_root = is_vanilla_data_root(vdir);
     for rel in ["data/translations/common.csv", "translations/common.csv"] {
-        if let Some(found) = probe_root(vdir, rel) {
+        if let Some(found) = probe_root(vdir, rel, is_data_root) {
             return Some(found);
         }
     }
@@ -794,12 +805,75 @@ fn find_file_bounded(root: &Path, targets: &[&str], max_depth: usize) -> Option<
     None
 }
 
-fn normalize_vanilla_rel_path(root: &Path, rel: &Path) -> String {
-    let s = rel.to_string_lossy().replace('\\', "/");
+const KNOWN_VANILLA_SUBDIRS: &[&str] = &[
+    "audio",
+    "biome",
+    "biome_impl",
+    "buildings_gfx",
+    "enemies_gfx",
+    "entities",
+    "fonts",
+    "items_gfx",
+    "magic_numbers",
+    "materials",
+    "particles",
+    "props_gfx",
+    "ragdolls",
+    "scripts",
+    "shaders",
+    "translations",
+    "ui_gfx",
+    "vegetation",
+    "videos",
+    "weather_gfx",
+];
+
+/// Returns `true` when `root` directly holds unpacked vanilla data contents
+/// (regardless of whether the folder itself is named `data/`, `data_code/`, etc.),
+/// and `false` when `root` is a parent directory containing a `data/` subfolder.
+fn is_vanilla_data_root(root: &Path) -> bool {
+    let mut has_data_subdir = false;
+    let mut has_populated_data_subdir = false;
+    let mut has_vanilla_subdir = false;
+    if let Ok(entries) = fs::read_dir(root) {
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if p.is_dir() {
+                if let Some(name) = p.file_name().and_then(|s| s.to_str()) {
+                    if name.eq_ignore_ascii_case("data") {
+                        has_data_subdir = true;
+                        if p.join("entities").is_dir()
+                            || p.join("scripts").is_dir()
+                            || p.join("translations").is_dir()
+                        {
+                            has_populated_data_subdir = true;
+                        }
+                    } else if KNOWN_VANILLA_SUBDIRS
+                        .iter()
+                        .any(|k| name.eq_ignore_ascii_case(k))
+                    {
+                        has_vanilla_subdir = true;
+                    }
+                }
+            }
+        }
+    }
+    if has_populated_data_subdir {
+        return false;
+    }
+    if has_vanilla_subdir {
+        return true;
+    }
+    if has_data_subdir {
+        return false;
+    }
     let root_name = root.file_name().and_then(|n| n.to_str()).unwrap_or("");
-    if (root_name.eq_ignore_ascii_case("data") || root_name.eq_ignore_ascii_case("mod_data"))
-        && !s.starts_with("data/")
-    {
+    root_name.eq_ignore_ascii_case("data") || root_name.eq_ignore_ascii_case("mod_data")
+}
+
+fn normalize_vanilla_rel_path(rel: &Path, is_data_root: bool) -> String {
+    let s = rel.to_string_lossy().replace('\\', "/");
+    if is_data_root && strip_prefix_ascii_ci(&s, "data/").is_none() {
         format!("data/{s}")
     } else {
         s
@@ -905,12 +979,11 @@ fn probe_mod_root(mod_root: &Path, trimmed: &str) -> Option<PathBuf> {
     None
 }
 
-fn probe_root(root: &Path, trimmed: &str) -> Option<PathBuf> {
+fn probe_root(root: &Path, trimmed: &str, treat_as_data_root: bool) -> Option<PathBuf> {
     if let Some(found) = probe_file_ci(root, trimmed) {
         return Some(found);
     }
-    let root_name = root.file_name().and_then(|n| n.to_str()).unwrap_or("");
-    if root_name.eq_ignore_ascii_case("data") || root_name.eq_ignore_ascii_case("mod_data") {
+    if treat_as_data_root || is_data_only_folder(root) {
         if let Some(without_data) = strip_prefix_ascii_ci(trimmed, "data/") {
             if let Some(found) = probe_file_ci(root, without_data) {
                 return Some(found);
