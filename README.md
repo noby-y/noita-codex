@@ -2,10 +2,13 @@
 
 This is a cross-platform Noita database builder and explorer for entities, components, and spells across vanilla game files and mods.
 
-## Download
-- Windows: [noita-codex.exe](https://github.com/noby-y/noita-codex/releases/latest/download/noita-codex.exe)
-- Linux: [noita-codex.zip](https://github.com/noby-y/noita-codex/releases/latest/download/noita-codex-linux.zip)
-  - run `install.sh` after unzipping the folder if you want to add Noita Codex to your desktop app list, otherwise just launch the app.
+## Installation
+- Windows: [noita-codex.exe](https://github.com/noby-y/noita-codex/releases/latest/download/noita-codex.exe) - download and launch
+- Linux: [noita-codex.zip](https://github.com/noby-y/noita-codex/releases/latest/download/noita-codex-linux.zip) - run `install.sh` after unzipping the folder if you want to add Noita Codex to your desktop app list, otherwise just launch the app.
+
+Make sure to have unpacked `data.wak` (see: [Extracting data files](https://noita.wiki.gg/wiki/Modding#Extracting_data_files)).
+
+Codex will auto-detect the unpacked data if it's in either `AppData/LocalLow/Nolla_Games_Noita` or the `steamapps/common/Noita/` folders. If it doesn't auto-detect it, you can manually set the path to the folder in the settings. Data folder can be freely renamed, so long as the path in the app still matches the real path. 
 
 ## Demo
 
