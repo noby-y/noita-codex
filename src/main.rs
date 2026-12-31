@@ -1,6 +1,7 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 //! Noita Codex — cross-platform desktop SQLite database builder and explorer for Noita
 //! entities, components, and spells.
-#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod adv_query;
 mod comp_docs;
@@ -34,6 +35,7 @@ fn main() -> eframe::Result<()> {
     let mut viewport = egui::ViewportBuilder::default()
         .with_inner_size([1360.0, 860.0])
         .with_min_inner_size([960.0, 600.0])
+        .with_decorations(false)
         .with_transparent(true);
     if let Some(icon) = load_app_icon() {
         viewport = viewport.with_icon(std::sync::Arc::new(icon));

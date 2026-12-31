@@ -798,6 +798,17 @@ impl WorkspaceTool for SettingsTab {
                     }
                 }
 
+                ui.add_space(4.0);
+                if ui
+                    .checkbox(
+                        &mut ctx.config.show_titlebar_buttons,
+                        "Show window titlebar buttons (minimize / maximize / close)",
+                    )
+                    .changed()
+                {
+                    ctx.config.save();
+                }
+
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
                     ui.label("Search UI Mode:");

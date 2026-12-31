@@ -93,6 +93,8 @@ pub struct NoitaStudioApp {
     pub applied_ui_scale: f32,
     pub applied_theme: ThemeConfig,
     pub pending_close_tab_idx: Option<usize>,
+    pub pending_close_app: bool,
+    pub allowed_to_close: bool,
 }
 
 fn target_tool_id(target: &NavTarget) -> &'static str {
@@ -232,6 +234,8 @@ impl NoitaStudioApp {
             applied_ui_scale: initial_scale,
             applied_theme,
             pending_close_tab_idx: None,
+            pending_close_app: false,
+            allowed_to_close: false,
         }
     }
 
@@ -279,6 +283,24 @@ impl NoitaStudioApp {
         });
         self.active_tab_idx = self.tabs.len() - 1;
         self.top_view = TopView::Tabs;
+    }
+
+    fn active_query_tab_titles(&self) -> Vec<String> {
+        self.tabs
+            .iter()
+            .filter(|t| t.has_active_query(self.config.search_ui_mode))
+            .map(|t| t.tab_title())
+            .collect()
+    }
+
+    fn request_close_app(&mut self, ctx: &egui::Context) {
+        if self.allowed_to_close || self.active_query_tab_titles().is_empty() {
+            self.allowed_to_close = true;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        } else {
+            self.pending_close_tab_idx = None;
+            self.pending_close_app = true;
+        }
     }
 
     fn request_close_tab_at(&mut self, idx: usize) {
@@ -702,6 +724,15 @@ impl eframe::App for NoitaStudioApp {
     }
 
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        if ctx.input(|i| i.viewport().close_requested()) && !self.allowed_to_close {
+            if !self.active_query_tab_titles().is_empty() {
+                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+                self.pending_close_tab_idx = None;
+                self.pending_close_app = true;
+            }
+        }
+        handle_frameless_window_resize(ctx);
+
         if self.config.theme != self.applied_theme {
             self.config.theme = self.config.theme.sanitized();
             theme::apply_theme(ctx, &self.config.theme);
@@ -759,7 +790,10 @@ impl eframe::App for NoitaStudioApp {
             self.start_background_build(kind, ctx.clone());
         }
 
-        if self.settings_tab.capturing_action.is_none() && self.pending_close_tab_idx.is_none() {
+        if self.settings_tab.capturing_action.is_none()
+            && self.pending_close_tab_idx.is_none()
+            && !self.pending_close_app
+        {
             let mut fired = Vec::new();
             for (&action, chord) in &self.config.keymap {
                 if action == AppAction::AcceptCompletion {
@@ -940,7 +974,17 @@ impl eframe::App for NoitaStudioApp {
             }
         }
 
+        let mut close_app_clicked = false;
+        let is_maximized = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
         egui::TopBottomPanel::top("top_tab_bar").show(ctx, |ui| {
+            let bar_rect = ui.max_rect();
+            let bar_resp = ui.interact(
+                bar_rect,
+                ui.id().with("titlebar_drag"),
+                egui::Sense::click_and_drag(),
+            );
+            let mut control_hovered = false;
+
             ui.horizontal_centered(|ui| {
                 if let Some(ref tex) = self.brand_logo {
                     let raw = tex.size_vec2();
@@ -957,7 +1001,12 @@ impl eframe::App for NoitaStudioApp {
                 }
                 ui.separator();
 
-                let right_reserve = 490.0_f32.min((ui.available_width() * 0.55).max(250.0));
+                let show_tb_btns = self.config.show_titlebar_buttons;
+                let right_reserve = if show_tb_btns {
+                    590.0_f32.min((ui.available_width() * 0.62).max(280.0))
+                } else {
+                    485.0_f32.min((ui.available_width() * 0.52).max(220.0))
+                };
                 let tabs_max_w = (ui.available_width() - right_reserve).max(120.0);
 
                 let mut select_tab_idx: Option<usize> = None;
@@ -970,7 +1019,8 @@ impl eframe::App for NoitaStudioApp {
                     |ui| {
                         egui::ScrollArea::horizontal()
                             .id_salt("workspace_tabs_hscroll")
-                            .auto_shrink([false, true])
+                            .auto_shrink([true, true])
+                            .drag_to_scroll(false)
                             .max_width(tabs_max_w)
                             .show(ui, |ui| {
                                 ui.horizontal_centered(|ui| {
@@ -980,20 +1030,23 @@ impl eframe::App for NoitaStudioApp {
                                             && idx == self.active_tab_idx;
                                         let tab_resp =
                                             ui.selectable_label(is_active, tab.tab_title());
+                                        control_hovered |= tab_resp.hovered()
+                                            || tab_resp.is_pointer_button_down_on();
                                         if tab_resp.clicked() {
                                             select_tab_idx = Some(idx);
                                         }
                                         if tab_resp.middle_clicked() {
                                             close_tab_idx = Some(idx);
                                         }
-                                        if ui
+                                        let close_btn = ui
                                             .add(
                                                 egui::Button::new(RichText::new("×").small())
                                                     .frame(false),
                                             )
-                                            .on_hover_text("Close tab")
-                                            .clicked()
-                                        {
+                                            .on_hover_text("Close tab");
+                                        control_hovered |= close_btn.hovered()
+                                            || close_btn.is_pointer_button_down_on();
+                                        if close_btn.clicked() {
                                             close_tab_idx = Some(idx);
                                         }
                                         ui.separator();
@@ -1002,7 +1055,10 @@ impl eframe::App for NoitaStudioApp {
                                         "New Tab ({})",
                                         self.config.shortcut_label(AppAction::NewTab)
                                     );
-                                    if ui.button("+").on_hover_text(new_hint).clicked() {
+                                    let add_btn = ui.button("+").on_hover_text(new_hint);
+                                    control_hovered |=
+                                        add_btn.hovered() || add_btn.is_pointer_button_down_on();
+                                    if add_btn.clicked() {
                                         add_tab_clicked = true;
                                     }
                                 });
@@ -1023,13 +1079,43 @@ impl eframe::App for NoitaStudioApp {
                 let avail_langs = self.available_languages();
                 let export_target = self.current_export_target();
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui
-                        .selectable_label(
-                            self.top_view == TopView::Settings,
-                            self.settings_tab.base_title(),
+                    if show_tb_btns {
+                        let close_btn =
+                            titlebar_control_button(ui, TitlebarButtonKind::Close, is_maximized)
+                                .on_hover_text("Close");
+                        control_hovered |=
+                            close_btn.hovered() || close_btn.is_pointer_button_down_on();
+                        if close_btn.clicked() {
+                            close_app_clicked = true;
+                        }
+                        let max_btn = titlebar_control_button(
+                            ui,
+                            TitlebarButtonKind::MaximizeRestore,
+                            is_maximized,
                         )
-                        .clicked()
-                    {
+                        .on_hover_text(if is_maximized { "Restore" } else { "Maximize" });
+                        control_hovered |=
+                            max_btn.hovered() || max_btn.is_pointer_button_down_on();
+                        if max_btn.clicked() {
+                            ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(!is_maximized));
+                        }
+                        let min_btn =
+                            titlebar_control_button(ui, TitlebarButtonKind::Minimize, is_maximized)
+                                .on_hover_text("Minimize");
+                        control_hovered |=
+                            min_btn.hovered() || min_btn.is_pointer_button_down_on();
+                        if min_btn.clicked() {
+                            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+                        }
+                        ui.separator();
+                    }
+                    let settings_btn = ui.selectable_label(
+                        self.top_view == TopView::Settings,
+                        self.settings_tab.base_title(),
+                    );
+                    control_hovered |=
+                        settings_btn.hovered() || settings_btn.is_pointer_button_down_on();
+                    if settings_btn.clicked() {
                         self.top_view = if self.top_view == TopView::Settings {
                             TopView::Tabs
                         } else {
@@ -1037,7 +1123,7 @@ impl eframe::App for NoitaStudioApp {
                         };
                     }
                     ui.separator();
-                    egui::ComboBox::from_id_salt("top_lang_combo")
+                    let lang_resp = egui::ComboBox::from_id_salt("top_lang_combo")
                         .width(105.0)
                         .selected_text(&self.config.display_language)
                         .show_ui(ui, |ui| {
@@ -1051,46 +1137,58 @@ impl eframe::App for NoitaStudioApp {
                         })
                         .response
                         .on_hover_text("Display language (switches translations in real time)");
+                    control_hovered |=
+                        lang_resp.hovered() || lang_resp.is_pointer_button_down_on();
                     ui.separator();
-                    if ui
-                        .add_enabled(
-                            export_target.is_some(),
-                            egui::Button::new(format!(
-                                "Export ({})",
-                                self.config.shortcut_label(AppAction::OpenExport)
-                            )),
-                        )
-                        .clicked()
-                    {
+                    let export_btn = ui.add_enabled(
+                        export_target.is_some(),
+                        egui::Button::new(format!(
+                            "Export ({})",
+                            self.config.shortcut_label(AppAction::OpenExport)
+                        )),
+                    );
+                    control_hovered |=
+                        export_btn.hovered() || export_btn.is_pointer_button_down_on();
+                    if export_btn.clicked() {
                         if let Some(target) = export_target {
                             self.export_modal.open_for(target);
                         }
                     }
                     let can_fwd = self.nav_cursor < self.nav_history.len();
-                    if ui.add_enabled(can_fwd, egui::Button::new("Forward >")).clicked() {
+                    let fwd_btn = ui.add_enabled(can_fwd, egui::Button::new("Forward >"));
+                    control_hovered |= fwd_btn.hovered() || fwd_btn.is_pointer_button_down_on();
+                    if fwd_btn.clicked() {
                         let entry = self.nav_history[self.nav_cursor].clone();
                         self.nav_cursor += 1;
                         self.push_and_navigate(entry.target, Some(entry.tab_id), false);
                     }
                     let can_back = self.nav_cursor > 1;
-                    if ui.add_enabled(can_back, egui::Button::new("< Back")).clicked() {
+                    let back_btn = ui.add_enabled(can_back, egui::Button::new("< Back"));
+                    control_hovered |= back_btn.hovered() || back_btn.is_pointer_button_down_on();
+                    if back_btn.clicked() {
                         self.nav_cursor -= 1;
                         let entry = self.nav_history[self.nav_cursor - 1].clone();
                         self.push_and_navigate(entry.target, Some(entry.tab_id), false);
                     }
                 });
             });
-        });
 
-        egui::TopBottomPanel::bottom("status_bar").show(ctx, |ui| {
-            ui.horizontal(|ui| {
-                if let Some(ref msg) = self.status_message {
-                    ui.label(RichText::new(msg).small());
-                } else {
-                    ui.label(RichText::new("Ready").small().weak());
+            let near_top_edge = !is_maximized
+                && ctx
+                    .input(|i| i.pointer.interact_pos())
+                    .map(|p| p.y <= ctx.screen_rect().top() + 5.0)
+                    .unwrap_or(false);
+            if !control_hovered {
+                if bar_resp.double_clicked() {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(!is_maximized));
+                } else if !near_top_edge && bar_resp.drag_started_by(egui::PointerButton::Primary) {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
                 }
-            });
+            }
         });
+        if close_app_clicked {
+            self.request_close_app(ctx);
+        }
 
         let mut pending_nav = Vec::new();
         let mut nav_origin_tab_id: Option<u64> = None;
@@ -1218,6 +1316,62 @@ impl eframe::App for NoitaStudioApp {
             }
         }
 
+        if self.pending_close_app {
+            let active_tabs = self.active_query_tab_titles();
+            if active_tabs.is_empty() {
+                self.pending_close_app = false;
+                self.allowed_to_close = true;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            } else {
+                let mut do_close = false;
+                let mut do_cancel = false;
+                ctx.input_mut(|i| {
+                    if i.consume_key(egui::Modifiers::NONE, egui::Key::Escape) {
+                        do_cancel = true;
+                    } else if i.consume_key(egui::Modifiers::NONE, egui::Key::Enter) {
+                        do_close = true;
+                    }
+                });
+                let msg = if active_tabs.len() == 1 {
+                    format!(
+                        "Tab \"{}\" has an active query. Close the application anyway?",
+                        active_tabs[0]
+                    )
+                } else {
+                    format!(
+                        "{} tabs ({}) have active queries. Close the application anyway?",
+                        active_tabs.len(),
+                        active_tabs.join(", ")
+                    )
+                };
+                let mut open = true;
+                egui::Window::new("Close Application?")
+                    .open(&mut open)
+                    .collapsible(false)
+                    .resizable(false)
+                    .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+                    .show(ctx, |ui| {
+                        ui.label(msg);
+                        ui.add_space(10.0);
+                        ui.horizontal(|ui| {
+                            if ui.button("Close App").clicked() {
+                                do_close = true;
+                            }
+                            if ui.button("Cancel").clicked() {
+                                do_cancel = true;
+                            }
+                        });
+                    });
+                if !open || do_cancel {
+                    self.pending_close_app = false;
+                } else if do_close {
+                    self.pending_close_app = false;
+                    self.allowed_to_close = true;
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+            }
+        }
+
         let clamped_scale = self.config.ui_scale.clamp(0.75, 2.5);
         if (ctx.zoom_factor() - clamped_scale).abs() > 0.005
             && !ctx.input(|i| i.pointer.any_down())
@@ -1225,6 +1379,161 @@ impl eframe::App for NoitaStudioApp {
             ctx.set_zoom_factor(clamped_scale);
             self.applied_ui_scale = clamped_scale;
             ctx.request_repaint();
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum TitlebarButtonKind {
+    Minimize,
+    MaximizeRestore,
+    Close,
+}
+
+fn titlebar_control_button(
+    ui: &mut egui::Ui,
+    kind: TitlebarButtonKind,
+    is_maximized: bool,
+) -> egui::Response {
+    let size = egui::vec2(28.0, 22.0);
+    let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::click());
+    if ui.is_rect_visible(rect) {
+        let hovered = resp.hovered();
+        let active = resp.is_pointer_button_down_on();
+        let bg = match kind {
+            TitlebarButtonKind::Close if hovered || active => theme::red(),
+            _ if hovered || active => theme::selected_bg(),
+            _ => egui::Color32::TRANSPARENT,
+        };
+        if bg != egui::Color32::TRANSPARENT {
+            ui.painter().rect_filled(rect, 3_u8, bg);
+        }
+        let icon_color = match kind {
+            TitlebarButtonKind::Close if hovered || active => egui::Color32::WHITE,
+            _ if hovered || active => theme::text(),
+            _ => theme::text_soft(),
+        };
+        let stroke = egui::Stroke::new(1.3_f32, icon_color);
+        let c = rect.center();
+        match kind {
+            TitlebarButtonKind::Minimize => {
+                let y = c.y + 3.5;
+                ui.painter().line_segment(
+                    [egui::pos2(c.x - 4.5, y), egui::pos2(c.x + 4.5, y)],
+                    stroke,
+                );
+            }
+            TitlebarButtonKind::MaximizeRestore => {
+                if is_maximized {
+                    let back = egui::Rect::from_center_size(
+                        egui::pos2(c.x + 1.5, c.y - 1.5),
+                        egui::vec2(7.5, 7.5),
+                    );
+                    let front = egui::Rect::from_center_size(
+                        egui::pos2(c.x - 1.5, c.y + 1.5),
+                        egui::vec2(7.5, 7.5),
+                    );
+                    ui.painter()
+                        .rect_stroke(back, 0_u8, stroke, egui::StrokeKind::Inside);
+                    ui.painter().rect_filled(
+                        front,
+                        0_u8,
+                        if hovered || active {
+                            theme::selected_bg()
+                        } else {
+                            theme::current().panel_bg
+                        },
+                    );
+                    ui.painter()
+                        .rect_stroke(front, 0_u8, stroke, egui::StrokeKind::Inside);
+                } else {
+                    let box_rect = egui::Rect::from_center_size(c, egui::vec2(9.0, 9.0));
+                    ui.painter().rect_stroke(
+                        box_rect,
+                        0_u8,
+                        stroke,
+                        egui::StrokeKind::Inside,
+                    );
+                }
+            }
+            TitlebarButtonKind::Close => {
+                let d = 4.2;
+                ui.painter().line_segment(
+                    [egui::pos2(c.x - d, c.y - d), egui::pos2(c.x + d, c.y + d)],
+                    stroke,
+                );
+                ui.painter().line_segment(
+                    [egui::pos2(c.x + d, c.y - d), egui::pos2(c.x - d, c.y + d)],
+                    stroke,
+                );
+            }
+        }
+    }
+    resp
+}
+
+fn handle_frameless_window_resize(ctx: &egui::Context) {
+    let is_maximized = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
+    if is_maximized || ctx.is_using_pointer() {
+        return;
+    }
+    let screen = ctx.screen_rect();
+    let Some(pos) = ctx.input(|i| i.pointer.interact_pos()) else {
+        return;
+    };
+    let edge = 5.0_f32;
+    let corner = 12.0_f32;
+    let on_left = pos.x <= screen.left() + edge;
+    let on_right = pos.x >= screen.right() - edge;
+    let on_top = pos.y <= screen.top() + edge;
+    let on_bottom = pos.y >= screen.bottom() - edge;
+
+    let dir = if (pos.x <= screen.left() + corner && on_top)
+        || (on_left && pos.y <= screen.top() + corner)
+    {
+        Some(egui::ResizeDirection::NorthWest)
+    } else if (pos.x >= screen.right() - corner && on_top)
+        || (on_right && pos.y <= screen.top() + corner)
+    {
+        Some(egui::ResizeDirection::NorthEast)
+    } else if (pos.x <= screen.left() + corner && on_bottom)
+        || (on_left && pos.y >= screen.bottom() - corner)
+    {
+        Some(egui::ResizeDirection::SouthWest)
+    } else if (pos.x >= screen.right() - corner && on_bottom)
+        || (on_right && pos.y >= screen.bottom() - corner)
+    {
+        Some(egui::ResizeDirection::SouthEast)
+    } else if on_left {
+        Some(egui::ResizeDirection::West)
+    } else if on_right {
+        Some(egui::ResizeDirection::East)
+    } else if on_top {
+        Some(egui::ResizeDirection::North)
+    } else if on_bottom {
+        Some(egui::ResizeDirection::South)
+    } else {
+        None
+    };
+
+    if let Some(d) = dir {
+        let icon = match d {
+            egui::ResizeDirection::North | egui::ResizeDirection::South => {
+                egui::CursorIcon::ResizeVertical
+            }
+            egui::ResizeDirection::East | egui::ResizeDirection::West => {
+                egui::CursorIcon::ResizeHorizontal
+            }
+            egui::ResizeDirection::NorthWest | egui::ResizeDirection::SouthEast => {
+                egui::CursorIcon::ResizeNwSe
+            }
+            egui::ResizeDirection::NorthEast | egui::ResizeDirection::SouthWest => {
+                egui::CursorIcon::ResizeNeSw
+            }
+        };
+        ctx.set_cursor_icon(icon);
+        if ctx.input(|i| i.pointer.primary_pressed()) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::BeginResize(d));
         }
     }
 }

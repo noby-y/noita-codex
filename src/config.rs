@@ -349,6 +349,8 @@ pub struct UserConfig {
     #[serde(default)]
     pub disable_sprites: bool,
     #[serde(default = "default_true")]
+    pub show_titlebar_buttons: bool,
+    #[serde(default = "default_true")]
     pub include_child_entities: bool,
     #[serde(default = "default_true")]
     pub match_child_components: bool,
@@ -382,6 +384,7 @@ impl Default for UserConfig {
             vanilla_data_dir: auto_detect_noita_data_dir(),
             mods: Vec::new(),
             disable_sprites: false,
+            show_titlebar_buttons: true,
             include_child_entities: true,
             match_child_components: true,
             mod_data_dirs: Vec::new(),
