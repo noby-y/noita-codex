@@ -173,12 +173,9 @@ fn eval_attr_val(val: &AttrValue, op: AdvCmpOp, target: &str, literal_empty: boo
 
 fn read_comp_attr(comp: &IndexedComponent, attr_name: &str) -> AttrValue {
     if attr_name == META_ENABLED {
-        comp.enabled.map(AttrValue::Int).unwrap_or(AttrValue::Empty)
+        AttrValue::Int(comp.enabled.unwrap_or(1))
     } else if attr_name == META_TAGS {
-        comp.tags
-            .as_ref()
-            .map(|s| AttrValue::Text(s.clone()))
-            .unwrap_or(AttrValue::Empty)
+        AttrValue::Text(comp.tags.clone().unwrap_or_default())
     } else {
         comp.attrs
             .iter()
@@ -346,7 +343,7 @@ fn comp_matches_attr_pattern(
         return eval_attr_val(&av, op, value, literal_empty).then(|| attr_pattern.to_string());
     }
     if matches_name_pattern(META_ENABLED, attr_pattern) {
-        let av = comp.enabled.map(AttrValue::Int).unwrap_or(AttrValue::Empty);
+        let av = AttrValue::Int(comp.enabled.unwrap_or(1));
         if (literal_empty || op != AdvCmpOp::Neq || !av.is_empty())
             && eval_attr_val(&av, op, value, literal_empty)
         {
@@ -354,11 +351,7 @@ fn comp_matches_attr_pattern(
         }
     }
     if matches_name_pattern(META_TAGS, attr_pattern) {
-        let av = comp
-            .tags
-            .as_ref()
-            .map(|s| AttrValue::Text(s.clone()))
-            .unwrap_or(AttrValue::Empty);
+        let av = AttrValue::Text(comp.tags.clone().unwrap_or_default());
         if (literal_empty || op != AdvCmpOp::Neq || !av.is_empty())
             && eval_attr_val(&av, op, value, literal_empty)
         {

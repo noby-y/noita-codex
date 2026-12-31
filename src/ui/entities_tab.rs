@@ -943,45 +943,24 @@ impl ExplorerDomain for EntityDomain {
                     let comp_name_match =
                         dq.is_empty() || comp.comp_type.to_lowercase().contains(&dq);
 
-                    let (en_file, en_kind) = comp.enabled_prov.clone().unwrap_or_else(|| {
-                        (
-                            ent.source_file.clone(),
-                            if comp.enabled.is_some() {
-                                OriginKind::Local
-                            } else {
-                                OriginKind::Inherited
-                            },
-                        )
-                    });
+                    let (en_file, en_kind) = comp
+                        .enabled_prov
+                        .clone()
+                        .unwrap_or_else(|| (ent.source_file.clone(), OriginKind::Inherited));
                     let enabled_attr = IndexedAttr {
                         path: META_ENABLED.to_string(),
                         value: AttrValue::Int(comp.enabled.unwrap_or(1)),
                         origin_file: en_file,
                         origin_kind: en_kind,
-                        is_default: comp.enabled_prov.is_none() && comp.enabled != Some(0),
+                        is_default: comp.enabled_prov.is_none() && comp.enabled.unwrap_or(1) == 1,
                     };
-                    let (tg_file, tg_kind) = comp.tags_prov.clone().unwrap_or_else(|| {
-                        (
-                            ent.source_file.clone(),
-                            if comp
-                                .tags
-                                .as_deref()
-                                .map(|s| !s.is_empty())
-                                .unwrap_or(false)
-                            {
-                                OriginKind::Local
-                            } else {
-                                OriginKind::Inherited
-                            },
-                        )
-                    });
+                    let (tg_file, tg_kind) = comp
+                        .tags_prov
+                        .clone()
+                        .unwrap_or_else(|| (ent.source_file.clone(), OriginKind::Inherited));
                     let tags_attr = IndexedAttr {
                         path: META_TAGS.to_string(),
-                        value: comp
-                            .tags
-                            .as_ref()
-                            .map(|s| AttrValue::Text(s.clone()))
-                            .unwrap_or(AttrValue::Empty),
+                        value: AttrValue::Text(comp.tags.clone().unwrap_or_default()),
                         origin_file: tg_file,
                         origin_kind: tg_kind,
                         is_default: comp.tags_prov.is_none()
@@ -1073,6 +1052,8 @@ impl ExplorerDomain for EntityDomain {
 
                                         let hover_default = if attr.path == META_ENABLED {
                                             Some("1".to_string())
+                                        } else if attr.path == META_TAGS {
+                                            Some("\"\"".to_string())
                                         } else {
                                             leaf_opt
                                                 .map(|l| l.default_display())

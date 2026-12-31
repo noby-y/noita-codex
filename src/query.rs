@@ -391,12 +391,9 @@ fn component_matches_row(comp: &IndexedComponent, row: &EntityFilterRow) -> Opti
     }
 
     let val: AttrValue = if attr_name == META_ENABLED {
-        comp.enabled.map(AttrValue::Int).unwrap_or(AttrValue::Empty)
+        AttrValue::Int(comp.enabled.unwrap_or(1))
     } else if attr_name == META_TAGS {
-        comp.tags
-            .as_ref()
-            .map(|s| AttrValue::Text(s.clone()))
-            .unwrap_or(AttrValue::Empty)
+        AttrValue::Text(comp.tags.clone().unwrap_or_default())
     } else {
         comp.attrs
             .iter()
@@ -732,12 +729,9 @@ fn match_spell_filter(
                     for &comp in &comps {
                         if comp.comp_type == key {
                             let av = if attr_name == META_ENABLED {
-                                comp.enabled.map(AttrValue::Int).unwrap_or(AttrValue::Empty)
+                                AttrValue::Int(comp.enabled.unwrap_or(1))
                             } else if attr_name == META_TAGS {
-                                comp.tags
-                                    .as_ref()
-                                    .map(|s| AttrValue::Text(s.clone()))
-                                    .unwrap_or(AttrValue::Empty)
+                                AttrValue::Text(comp.tags.clone().unwrap_or_default())
                             } else {
                                 comp.attrs
                                     .iter()

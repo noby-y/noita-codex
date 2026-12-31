@@ -296,9 +296,9 @@ pub fn load_index_from_sqlite(path: &Path, docs: &ComponentDocs) -> Result<Noita
                     comp_type: ctype,
                     instance_index: inst_idx,
                     documented,
-                    enabled,
+                    enabled: enabled.or(Some(1)),
                     enabled_prov,
-                    tags,
+                    tags: tags.or_else(|| Some(String::new())),
                     tags_prov,
                     attrs: Vec::new(),
                 });

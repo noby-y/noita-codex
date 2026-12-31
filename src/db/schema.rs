@@ -158,7 +158,7 @@ pub(super) fn write_sqlite(
         CREATE TABLE child_entity_tags (child_entity_id INTEGER NOT NULL, tag TEXT NOT NULL, ordinal INTEGER NOT NULL, PRIMARY KEY (child_entity_id, tag));
         CREATE TABLE entity_bases (entity_id INTEGER NOT NULL, ordinal INTEGER NOT NULL, base_file TEXT NOT NULL, found INTEGER NOT NULL, PRIMARY KEY (entity_id, ordinal));
         CREATE TABLE child_entity_bases (child_entity_id INTEGER NOT NULL, ordinal INTEGER NOT NULL, base_file TEXT NOT NULL, found INTEGER NOT NULL, PRIMARY KEY (child_entity_id, ordinal));
-        CREATE TABLE components (id INTEGER PRIMARY KEY, entity_id INTEGER NOT NULL, child_entity_id INTEGER, component_type TEXT NOT NULL, instance_index INTEGER NOT NULL, documented INTEGER NOT NULL, _enabled INTEGER, _tags TEXT);
+        CREATE TABLE components (id INTEGER PRIMARY KEY, entity_id INTEGER NOT NULL, child_entity_id INTEGER, component_type TEXT NOT NULL, instance_index INTEGER NOT NULL, documented INTEGER NOT NULL, _enabled INTEGER NOT NULL DEFAULT 1, _tags TEXT NOT NULL DEFAULT '');
         CREATE TABLE attribute_provenance (entity_id INTEGER NOT NULL, child_entity_id INTEGER, component_id INTEGER NOT NULL, attr_path TEXT NOT NULL, origin_file TEXT NOT NULL, origin_kind TEXT NOT NULL, PRIMARY KEY (component_id, attr_path));
         CREATE TABLE unimplemented_attributes (id INTEGER PRIMARY KEY, entity_id INTEGER NOT NULL, child_entity_id INTEGER, component_id INTEGER, component_type TEXT NOT NULL, path TEXT NOT NULL, value TEXT);
         CREATE TABLE parse_warnings (id INTEGER PRIMARY KEY, source_file TEXT, message TEXT NOT NULL);
@@ -197,8 +197,8 @@ pub(super) fn write_sqlite(
             "entity_id INTEGER NOT NULL".to_string(),
             "child_entity_id INTEGER".to_string(),
             "instance_index INTEGER NOT NULL".to_string(),
-            "_enabled INTEGER".to_string(),
-            "_tags TEXT".to_string(),
+            "_enabled INTEGER NOT NULL DEFAULT 1".to_string(),
+            "_tags TEXT NOT NULL DEFAULT ''".to_string(),
         ];
         for path in &doc.leaf_order {
             let leaf = &doc.leaves[path];
@@ -530,8 +530,9 @@ fn insert_components(
         let doc_opt = docs.get(&comp.comp_type).filter(|d| d.is_component);
         let enabled = comp
             .first(META_ENABLED)
-            .and_then(|v| if v == "1" || v == "true" { Some(1i64) } else { Some(0i64) });
-        let ctags = comp.first(META_TAGS).map(str::to_string);
+            .map(|v| if v == "1" || v == "true" { 1i64 } else { 0i64 })
+            .unwrap_or(1i64);
+        let ctags = comp.first(META_TAGS).unwrap_or("").to_string();
 
         tx.execute(
             "INSERT INTO components (id, entity_id, child_entity_id, component_type, instance_index, documented, _enabled, _tags)
@@ -566,7 +567,7 @@ fn insert_components(
                 cid,
                 inst_idx,
                 enabled,
-                ctags.as_deref(),
+                &ctags,
                 comp,
                 doc,
                 all_warnings,
@@ -749,8 +750,8 @@ fn insert_component_row(
     ceid: Option<i64>,
     cid: i64,
     inst_idx: usize,
-    enabled: Option<i64>,
-    ctags: Option<&str>,
+    enabled: i64,
+    ctags: &str,
     comp: &ComponentInstance,
     doc: &ComponentDoc,
     warnings: &mut Vec<(String, String)>,
@@ -846,10 +847,8 @@ fn insert_component_row(
         OwnedSql::Int(eid),
         ceid.map(OwnedSql::Int).unwrap_or(OwnedSql::Null),
         OwnedSql::Int(inst_idx as i64),
-        enabled.map(OwnedSql::Int).unwrap_or(OwnedSql::Null),
-        ctags
-            .map(|s| OwnedSql::Text(s.to_string()))
-            .unwrap_or(OwnedSql::Null),
+        OwnedSql::Int(enabled),
+        OwnedSql::Text(ctags.to_string()),
     ];
 
     for (idx, path) in doc.leaf_order.iter().enumerate() {
