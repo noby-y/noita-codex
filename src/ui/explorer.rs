@@ -536,6 +536,16 @@ impl<D: ExplorerDomain + 'static> WorkspaceTool for ExplorerTab<D> {
                         let mut resized_primary: Option<f32> = None;
                         let mut resized_secondary: Option<f32> = None;
                         let mut resized_filters: Vec<(String, f32)> = Vec::new();
+                        let col_gap = ui.spacing().item_spacing.x;
+                        let scroll_reserve = 14.0_f32;
+                        let num_cols = 3 + filter_ws.len();
+                        let raw_cols_w = sprite_w
+                            + primary_w
+                            + secondary_w
+                            + filter_ws.iter().copied().sum::<f32>()
+                            + col_gap * (num_cols.saturating_sub(1) as f32);
+                        let filler_w = (layout.left_w - raw_cols_w - col_gap - scroll_reserve).max(0.0);
+                        let has_filler = filler_w > 1.0;
 
                         egui::ScrollArea::horizontal()
                             .id_salt((D::ID, "results_hscroll"))
@@ -557,6 +567,9 @@ impl<D: ExplorerDomain + 'static> WorkspaceTool for ExplorerTab<D> {
 
                                 for &fw in &filter_ws {
                                     table = table.column(Column::exact(fw));
+                                }
+                                if has_filler {
+                                    table = table.column(Column::exact(filler_w));
                                 }
 
                                 table
@@ -643,6 +656,9 @@ impl<D: ExplorerDomain + 'static> WorkspaceTool for ExplorerTab<D> {
                                                 }
                                             });
                                         }
+                                        if has_filler {
+                                            header.col(|_ui| {});
+                                        }
                                     })
                                     .body(|body| {
                                         body.rows(
@@ -701,6 +717,9 @@ impl<D: ExplorerDomain + 'static> WorkspaceTool for ExplorerTab<D> {
                                                             .truncate(),
                                                         );
                                                     });
+                                                }
+                                                if has_filler {
+                                                    row.col(|_ui| {});
                                                 }
 
                                                 if row.response().clicked() {
