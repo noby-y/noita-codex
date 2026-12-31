@@ -3,7 +3,8 @@
 use crate::adv_query::{evaluate_advanced_query, ParsedAdvQuery, QueryDomain};
 use crate::comp_docs::{SqlType, META_ENABLED, META_TAGS};
 use crate::config::{AppAction, SearchUiMode, UserConfig};
-use crate::db::{sync_groups_to_sqlite, IndexedEntity, NoitaIndex};
+use crate::db::{sync_groups_to_sqlite, AttrValue, IndexedAttr, IndexedEntity, NoitaIndex};
+use crate::entities::OriginKind;
 use crate::export::{ExportSource, ExportTarget};
 use crate::query::{
     query_entities, Combinator, EntityFilterRow, FilterOp, QueryRow,
@@ -946,9 +947,54 @@ impl ExplorerDomain for EntityDomain {
                     let comp_name_match =
                         dq.is_empty() || comp.comp_type.to_lowercase().contains(&dq);
 
-                    let visible_attrs: Vec<_> = comp
-                        .attrs
-                        .iter()
+                    let (en_file, en_kind) = comp.enabled_prov.clone().unwrap_or_else(|| {
+                        (
+                            ent.source_file.clone(),
+                            if comp.enabled.is_some() {
+                                OriginKind::Local
+                            } else {
+                                OriginKind::Inherited
+                            },
+                        )
+                    });
+                    let enabled_attr = IndexedAttr {
+                        path: META_ENABLED.to_string(),
+                        value: AttrValue::Int(comp.enabled.unwrap_or(1)),
+                        origin_file: en_file,
+                        origin_kind: en_kind,
+                        is_default: comp.enabled_prov.is_none() && comp.enabled != Some(0),
+                    };
+                    let (tg_file, tg_kind) = comp.tags_prov.clone().unwrap_or_else(|| {
+                        (
+                            ent.source_file.clone(),
+                            if comp
+                                .tags
+                                .as_deref()
+                                .map(|s| !s.is_empty())
+                                .unwrap_or(false)
+                            {
+                                OriginKind::Local
+                            } else {
+                                OriginKind::Inherited
+                            },
+                        )
+                    });
+                    let tags_attr = IndexedAttr {
+                        path: META_TAGS.to_string(),
+                        value: comp
+                            .tags
+                            .as_ref()
+                            .map(|s| AttrValue::Text(s.clone()))
+                            .unwrap_or(AttrValue::Empty),
+                        origin_file: tg_file,
+                        origin_kind: tg_kind,
+                        is_default: comp.tags_prov.is_none()
+                            && comp.tags.as_deref().unwrap_or("").is_empty(),
+                    };
+
+                    let visible_attrs: Vec<&IndexedAttr> = [&enabled_attr, &tags_attr]
+                        .into_iter()
+                        .chain(comp.attrs.iter())
                         .filter(|a| {
                             if self.detail_only_modified && a.is_default {
                                 return false;
@@ -971,6 +1017,11 @@ impl ExplorerDomain for EntityDomain {
                         comp.instance_index + 1,
                         visible_attrs.len()
                     );
+                    let header_text = if comp.enabled == Some(0) {
+                        RichText::new(header).weak()
+                    } else {
+                        RichText::new(header)
+                    };
                     let highlight_matches = self
                         .highlight_target
                         .as_ref()
@@ -984,7 +1035,7 @@ impl ExplorerDomain for EntityDomain {
                         None
                     };
 
-                    egui::CollapsingHeader::new(header)
+                    egui::CollapsingHeader::new(header_text)
                         .id_salt(("comp_hdr", comp.id))
                         .open(open_override)
                         .show(ui, |ui| {
