@@ -165,6 +165,9 @@ pub struct ExplorerState {
     pub sort_col: Option<ExplorerSortCol>,
     pub sort_asc: bool,
     pub query_pane_height: f32,
+    pub primary_col_width: Option<f32>,
+    pub secondary_col_width: Option<f32>,
+    pub filter_col_widths: BTreeMap<String, f32>,
     pub cached_rows: Vec<QueryRow>,
     pub cached_cols: Vec<String>,
     pub cached_parked: usize,
@@ -185,6 +188,9 @@ impl Default for ExplorerState {
             sort_col: None,
             sort_asc: true,
             query_pane_height: 168.0,
+            primary_col_width: None,
+            secondary_col_width: None,
+            filter_col_widths: BTreeMap::new(),
             cached_rows: Vec::new(),
             cached_cols: Vec::new(),
             cached_parked: 0,
@@ -198,6 +204,61 @@ impl ExplorerState {
     pub fn invalidate_cache(&mut self) {
         self.last_sig.clear();
     }
+}
+
+fn show_resizable_header_col(
+    ui: &mut egui::Ui,
+    label: &str,
+    active_sort: Option<bool>,
+    color: Option<egui::Color32>,
+    resize_id: egui::Id,
+    current_width: f32,
+    min_width: f32,
+) -> (bool, Option<f32>) {
+    let full = ui.max_rect();
+    let grip_w = 8.0_f32;
+    let btn_w = (full.width() - grip_w).max(8.0);
+    let grip_rect = egui::Rect::from_min_max(
+        egui::pos2(full.right() - grip_w, full.top() + 2.0),
+        egui::pos2(full.right(), full.bottom() - 2.0),
+    );
+    let resp = ui.interact(grip_rect, resize_id, egui::Sense::drag());
+    let active = resp.hovered() || resp.dragged();
+    if active {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+    }
+
+    let clicked = ui
+        .allocate_ui_with_layout(
+            egui::vec2(btn_w, full.height()),
+            egui::Layout::left_to_right(egui::Align::Center),
+            |ui| {
+                ui.set_clip_rect(ui.clip_rect().intersect(ui.max_rect()));
+                sort_header_button(ui, label, active_sort, color).clicked()
+            },
+        )
+        .inner;
+
+    let stroke_color = if resp.dragged() {
+        theme::gold()
+    } else if resp.hovered() {
+        theme::border_strong()
+    } else {
+        theme::border_subtle()
+    };
+    ui.painter().vline(
+        full.right() - 1.5,
+        (full.top() + 4.0)..=(full.bottom() - 4.0),
+        egui::Stroke::new(if active { 2.0 } else { 1.0 }, stroke_color),
+    );
+
+    let resized = if resp.dragged() {
+        let new_w = (current_width + resp.drag_delta().x).max(min_width);
+        ((new_w - current_width).abs() > 0.01).then_some(new_w)
+    } else {
+        None
+    };
+    (clicked, resized)
 }
 
 /// Complete tabular explorer tab composed from a domain adapter `D` and shared [`ExplorerState`].
@@ -411,6 +472,71 @@ impl<D: ExplorerDomain + 'static> WorkspaceTool for ExplorerTab<D> {
                         ui.set_height(avail.y);
 
                         let row_h = 26.0;
+                        let sprite_w = 32.0_f32;
+                        let col_pad = 24.0_f32;
+                        let has_filter_cols = !self.state.cached_cols.is_empty();
+                        let (primary_w, secondary_w) = if !has_filter_cols {
+                            if tcols.secondary_remainder_when_empty {
+                                let pw = self
+                                    .state
+                                    .primary_col_width
+                                    .unwrap_or(tcols.primary_width)
+                                    .max(tcols.primary_min_width);
+                                let sw = self
+                                    .state
+                                    .secondary_col_width
+                                    .unwrap_or_else(|| {
+                                        (layout.left_w - sprite_w - pw - col_pad)
+                                            .max(tcols.secondary_width)
+                                    })
+                                    .max(tcols.secondary_min_width);
+                                (pw, sw)
+                            } else {
+                                let sw = self
+                                    .state
+                                    .secondary_col_width
+                                    .unwrap_or(tcols.secondary_width)
+                                    .max(tcols.secondary_min_width);
+                                let pw = self
+                                    .state
+                                    .primary_col_width
+                                    .unwrap_or_else(|| {
+                                        (layout.left_w - sprite_w - sw - col_pad)
+                                            .max(tcols.primary_width)
+                                    })
+                                    .max(tcols.primary_min_width);
+                                (pw, sw)
+                            }
+                        } else {
+                            let pw = self
+                                .state
+                                .primary_col_width
+                                .unwrap_or(tcols.primary_width)
+                                .max(tcols.primary_min_width);
+                            let sw = self
+                                .state
+                                .secondary_col_width
+                                .unwrap_or(tcols.secondary_width)
+                                .max(tcols.secondary_min_width);
+                            (pw, sw)
+                        };
+                        let filter_ws: Vec<f32> = self
+                            .state
+                            .cached_cols
+                            .iter()
+                            .map(|name| {
+                                self.state
+                                    .filter_col_widths
+                                    .get(name)
+                                    .copied()
+                                    .unwrap_or(tcols.filter_col_width)
+                                    .max(tcols.filter_col_min_width)
+                            })
+                            .collect();
+                        let mut resized_primary: Option<f32> = None;
+                        let mut resized_secondary: Option<f32> = None;
+                        let mut resized_filters: Vec<(String, f32)> = Vec::new();
+
                         egui::ScrollArea::horizontal()
                             .id_salt((D::ID, "results_hscroll"))
                             .auto_shrink([false, false])
@@ -424,55 +550,13 @@ impl<D: ExplorerDomain + 'static> WorkspaceTool for ExplorerTab<D> {
                                         self.state.cached_cols.len(),
                                     ))
                                     .striped(true)
-                                    .resizable(true)
                                     .sense(egui::Sense::click())
-                                    .column(Column::exact(32.0));
+                                    .column(Column::exact(sprite_w))
+                                    .column(Column::exact(primary_w))
+                                    .column(Column::exact(secondary_w));
 
-                                if self.state.cached_cols.is_empty() {
-                                    if tcols.secondary_remainder_when_empty {
-                                        table = table
-                                            .column(
-                                                Column::initial(tcols.primary_width)
-                                                    .at_least(tcols.primary_min_width)
-                                                    .resizable(true),
-                                            )
-                                            .column(
-                                                Column::remainder()
-                                                    .at_least(tcols.secondary_min_width)
-                                                    .resizable(true),
-                                            );
-                                    } else {
-                                        table = table
-                                            .column(
-                                                Column::remainder()
-                                                    .at_least(tcols.primary_min_width)
-                                                    .resizable(true),
-                                            )
-                                            .column(
-                                                Column::initial(tcols.secondary_width)
-                                                    .at_least(tcols.secondary_min_width)
-                                                    .resizable(true),
-                                            );
-                                    }
-                                } else {
-                                    table = table
-                                        .column(
-                                            Column::initial(tcols.primary_width)
-                                                .at_least(tcols.primary_min_width)
-                                                .resizable(true),
-                                        )
-                                        .column(
-                                            Column::initial(tcols.secondary_width)
-                                                .at_least(tcols.secondary_min_width)
-                                                .resizable(true),
-                                        );
-                                    for _ in &self.state.cached_cols {
-                                        table = table.column(
-                                            Column::initial(tcols.filter_col_width)
-                                                .at_least(tcols.filter_col_min_width)
-                                                .resizable(true),
-                                        );
-                                    }
+                                for &fw in &filter_ws {
+                                    table = table.column(Column::exact(fw));
                                 }
 
                                 table
@@ -484,49 +568,78 @@ impl<D: ExplorerDomain + 'static> WorkspaceTool for ExplorerTab<D> {
                                             let active = (self.state.sort_col
                                                 == Some(ExplorerSortCol::Primary))
                                             .then_some(self.state.sort_asc);
-                                            if sort_header_button(
+                                            let resize_id = ui.make_persistent_id((
+                                                D::ID,
+                                                "col_resize_primary",
+                                            ));
+                                            let (clicked, new_w) = show_resizable_header_col(
                                                 ui,
                                                 tcols.primary_header,
                                                 active,
                                                 None,
-                                            )
-                                            .clicked()
-                                            {
+                                                resize_id,
+                                                primary_w,
+                                                tcols.primary_min_width,
+                                            );
+                                            if clicked {
                                                 next_sort = Some(ExplorerSortCol::Primary);
+                                            }
+                                            if let Some(w) = new_w {
+                                                resized_primary = Some(w);
                                             }
                                         });
                                         header.col(|ui| {
                                             let active = (self.state.sort_col
                                                 == Some(ExplorerSortCol::Secondary))
                                             .then_some(self.state.sort_asc);
-                                            if sort_header_button(
+                                            let resize_id = ui.make_persistent_id((
+                                                D::ID,
+                                                "col_resize_secondary",
+                                            ));
+                                            let (clicked, new_w) = show_resizable_header_col(
                                                 ui,
                                                 tcols.secondary_header,
                                                 active,
                                                 None,
-                                            )
-                                            .clicked()
-                                            {
+                                                resize_id,
+                                                secondary_w,
+                                                tcols.secondary_min_width,
+                                            );
+                                            if clicked {
                                                 next_sort = Some(ExplorerSortCol::Secondary);
+                                            }
+                                            if let Some(w) = new_w {
+                                                resized_secondary = Some(w);
                                             }
                                         });
                                         for (cidx, col_name) in
                                             self.state.cached_cols.iter().enumerate()
                                         {
+                                            let fw = filter_ws[cidx];
                                             header.col(|ui| {
                                                 let active = (self.state.sort_col
                                                     == Some(ExplorerSortCol::FilterCol(cidx)))
                                                 .then_some(self.state.sort_asc);
-                                                if sort_header_button(
+                                                let resize_id = ui.make_persistent_id((
+                                                    D::ID,
+                                                    "col_resize_filter",
+                                                    col_name,
+                                                ));
+                                                let (clicked, new_w) = show_resizable_header_col(
                                                     ui,
                                                     col_name,
                                                     active,
                                                     Some(theme::gold()),
-                                                )
-                                                .clicked()
-                                                {
+                                                    resize_id,
+                                                    fw,
+                                                    tcols.filter_col_min_width,
+                                                );
+                                                if clicked {
                                                     next_sort =
                                                         Some(ExplorerSortCol::FilterCol(cidx));
+                                                }
+                                                if let Some(w) = new_w {
+                                                    resized_filters.push((col_name.clone(), w));
                                                 }
                                             });
                                         }
@@ -600,6 +713,23 @@ impl<D: ExplorerDomain + 'static> WorkspaceTool for ExplorerTab<D> {
                                         );
                                     });
                             });
+
+                        let mut widths_changed = false;
+                        if let Some(w) = resized_primary {
+                            self.state.primary_col_width = Some(w);
+                            widths_changed = true;
+                        }
+                        if let Some(w) = resized_secondary {
+                            self.state.secondary_col_width = Some(w);
+                            widths_changed = true;
+                        }
+                        for (name, w) in resized_filters {
+                            self.state.filter_col_widths.insert(name, w);
+                            widths_changed = true;
+                        }
+                        if widths_changed {
+                            ui.ctx().request_repaint();
+                        }
                     });
 
                     if let Some(clicked_col) = next_sort {
