@@ -109,7 +109,7 @@ impl ExplorerDomain for EntityDomain {
     const ADV_DOMAIN: QueryDomain = QueryDomain::Entities;
     const EXPORT_TARGET: ExportTarget = ExportTarget::Entities;
     const TABLE_COLUMNS: ExplorerTableColumns = ExplorerTableColumns {
-        primary_header: "Entity",
+        primary_header: "Entity name",
         secondary_header: "File",
         primary_width: 190.0,
         primary_min_width: 110.0,
