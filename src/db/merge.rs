@@ -2,7 +2,7 @@
 
 use super::load::{load_index_from_sqlite, sorted_origins};
 use super::translations::apply_language_to_index;
-use super::types::{NoitaIndex, SPELL_EXTRA_ENTITY_GROUP, SPELL_PROJECTILE_GROUP};
+use super::types::{NoitaIndex, SPELL_EXTRA_ENTITY_GROUP};
 use crate::comp_docs::ComponentDocs;
 use crate::config::ModEntry;
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -86,19 +86,10 @@ fn merge_mod_index(base: &mut NoitaIndex, mod_idx: NoitaIndex, mod_name: &str) {
     for (idx, sp) in base.spells.iter().enumerate() {
         spell_pos.insert(sp.action_id.clone(), idx);
     }
-    let mut proj_files: Vec<String> = Vec::new();
     let mut extra_files: Vec<String> = Vec::new();
     for mut m_sp in mod_idx.spells {
         if m_sp.source_origin.trim().is_empty() {
             m_sp.source_origin = mod_name.to_string();
-        }
-        for link in &m_sp.projectiles {
-            if let Some(ref f) = link.entity_file {
-                proj_files.push(f.clone());
-            }
-        }
-        for (rel_file, _) in &m_sp.related_projectiles {
-            proj_files.push(rel_file.clone());
         }
         for ex in &m_sp.extra_entities {
             extra_files.push(ex.clone());
@@ -113,20 +104,6 @@ fn merge_mod_index(base: &mut NoitaIndex, mod_idx: NoitaIndex, mod_name: &str) {
             spell_pos.insert(m_sp.action_id.clone(), pos);
             base.spells.push(m_sp);
         }
-    }
-    if !proj_files.is_empty() {
-        let mut resolved_proj = Vec::with_capacity(proj_files.len());
-        for f in proj_files {
-            let key = base
-                .lookup_entity_idx(&f)
-                .map(|idx| base.entities[idx].entity_key.clone())
-                .unwrap_or(f);
-            resolved_proj.push(key);
-        }
-        base.groups
-            .entry(SPELL_PROJECTILE_GROUP.to_string())
-            .or_default()
-            .extend(resolved_proj);
     }
     if !extra_files.is_empty() {
         let mut resolved_extra = Vec::with_capacity(extra_files.len());

@@ -5,9 +5,6 @@ use crate::translations::Translations;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
 
-/// Built-in entity group populated automatically with projectile entities referenced by spells.
-pub const SPELL_PROJECTILE_GROUP: &str = "spell projectiles";
-
 /// Built-in entity group populated automatically with extra entities referenced by spells.
 pub const SPELL_EXTRA_ENTITY_GROUP: &str = "spell extra entities";
 
@@ -75,7 +72,9 @@ pub struct IndexedComponent {
     pub instance_index: usize,
     pub documented: bool,
     pub enabled: Option<i64>,
+    pub enabled_prov: Option<(String, OriginKind)>,
     pub tags: Option<String>,
+    pub tags_prov: Option<(String, OriginKind)>,
     pub attrs: Vec<IndexedAttr>,
 }
 

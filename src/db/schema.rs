@@ -1,7 +1,7 @@
 //! SQLite DDL creation, group preservation queries, and row insertion during database builds.
 
 use super::translations::resolve_via_translations_or_literal;
-use super::types::{SPELL_EXTRA_ENTITY_GROUP, SPELL_PROJECTILE_GROUP};
+use super::types::SPELL_EXTRA_ENTITY_GROUP;
 use crate::comp_docs::{
     coerce, CoercedValue, ComponentDoc, ComponentDocs, DefaultValue, META_ENABLED,
     META_REMOVE_FROM_BASE, META_TAGS,
@@ -24,7 +24,7 @@ pub(super) fn read_existing_groups(
         conn.prepare("SELECT name FROM entity_groups_v2 WHERE name != ?1 AND name != ?2")
     {
         if let Ok(rows) = stmt.query_map(
-            params![SPELL_PROJECTILE_GROUP, SPELL_EXTRA_ENTITY_GROUP],
+            params!["spell projectiles", SPELL_EXTRA_ENTITY_GROUP],
             |r| r.get::<_, String>(0),
         ) {
             for gname in rows.flatten() {
@@ -36,7 +36,7 @@ pub(super) fn read_existing_groups(
         "SELECT group_name, entity_key FROM entity_group_members_v2 WHERE group_name != ?1 AND group_name != ?2",
     ) {
         if let Ok(rows) = stmt.query_map(
-            params![SPELL_PROJECTILE_GROUP, SPELL_EXTRA_ENTITY_GROUP],
+            params!["spell projectiles", SPELL_EXTRA_ENTITY_GROUP],
             |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
         ) {
             for (gname, key) in rows.flatten() {
@@ -53,7 +53,7 @@ pub(super) fn read_existing_groups(
          WHERE g.name != ?1 AND g.name != ?2",
     ) {
         if let Ok(rows) = stmt.query_map(
-            params![SPELL_PROJECTILE_GROUP, SPELL_EXTRA_ENTITY_GROUP],
+            params!["spell projectiles", SPELL_EXTRA_ENTITY_GROUP],
             |row| Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?)),
         ) {
             for r in rows.flatten() {
@@ -318,7 +318,6 @@ pub(super) fn write_sqlite(
     }
 
     // Spells & built-in spell entity groups
-    let mut spell_proj_files = BTreeSet::new();
     let mut spell_extra_files = BTreeSet::new();
     for (idx, sp) in spells.iter().enumerate() {
         let sid = (idx + 1) as i64;
@@ -385,9 +384,6 @@ pub(super) fn write_sqlite(
             .map_err(|e| e.to_string())?;
         }
         for link in &sp.projectiles {
-            if let Some(ref f) = link.entity_file {
-                spell_proj_files.insert(f.clone());
-            }
             tx.execute(
                 "INSERT INTO spell_projectile_links (spell_id, kind, entity_file, draw_count, delay_frames, expression) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
                 params![sid, link.kind, link.entity_file, link.draw_count, link.delay_frames, link.expression],
@@ -403,7 +399,6 @@ pub(super) fn write_sqlite(
             .map_err(|e| e.to_string())?;
         }
         for (rel_file, count_opt) in &sp.related_projectiles {
-            spell_proj_files.insert(rel_file.clone());
             tx.execute(
                 "INSERT INTO spell_related_projectiles (spell_id, entity_file, count) VALUES (?1, ?2, ?3)",
                 params![sid, rel_file, count_opt],
@@ -422,10 +417,7 @@ pub(super) fn write_sqlite(
 
     // Built-in & preserved groups
     if create_default_groups {
-        for (group_name, files) in [
-            (SPELL_PROJECTILE_GROUP, &spell_proj_files),
-            (SPELL_EXTRA_ENTITY_GROUP, &spell_extra_files),
-        ] {
+        for (group_name, files) in [(SPELL_EXTRA_ENTITY_GROUP, &spell_extra_files)] {
             tx.execute(
                 "INSERT OR IGNORE INTO groups (name) VALUES (?1)",
                 params![group_name],

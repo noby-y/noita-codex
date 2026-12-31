@@ -4,9 +4,9 @@ use super::schema::table_has_column;
 use super::translations::apply_language_to_index;
 use super::types::{
     AttrValue, IndexedAttr, IndexedComponent, IndexedEntity, IndexedSpell, NoitaIndex,
-    SPELL_EXTRA_ENTITY_GROUP, SPELL_PROJECTILE_GROUP,
+    SPELL_EXTRA_ENTITY_GROUP,
 };
-use crate::comp_docs::{ComponentDocs, DefaultValue, SqlType};
+use crate::comp_docs::{ComponentDocs, DefaultValue, SqlType, META_ENABLED, META_TAGS};
 use crate::entities::OriginKind;
 use rusqlite::{params, Connection};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -289,13 +289,17 @@ pub fn load_index_from_sqlite(path: &Path, docs: &ComponentDocs) -> Result<Noita
             if let Some(e_idx) = target_idx {
                 let c_idx = index.entities[e_idx].components.len();
                 comp_id_to_loc.insert(cid, (e_idx, c_idx));
+                let enabled_prov = prov_map.get(&(cid, META_ENABLED.to_string())).cloned();
+                let tags_prov = prov_map.get(&(cid, META_TAGS.to_string())).cloned();
                 index.entities[e_idx].components.push(IndexedComponent {
                     id: cid,
                     comp_type: ctype,
                     instance_index: inst_idx,
                     documented,
                     enabled,
+                    enabled_prov,
                     tags,
+                    tags_prov,
                     attrs: Vec::new(),
                 });
             }
@@ -559,32 +563,6 @@ pub fn load_index_from_sqlite(path: &Path, docs: &ComponentDocs) -> Result<Noita
                 .insert(SPELL_EXTRA_ENTITY_GROUP.to_string(), extra_keys);
         }
     }
-    if !index.spells.is_empty() && !index.groups.contains_key(SPELL_PROJECTILE_GROUP) {
-        let mut proj_keys = BTreeSet::new();
-        for sp in &index.spells {
-            for link in &sp.projectiles {
-                if let Some(ref f) = link.entity_file {
-                    let resolved = index
-                        .lookup_entity_idx(f)
-                        .map(|idx| index.entities[idx].entity_key.clone())
-                        .unwrap_or_else(|| f.clone());
-                    proj_keys.insert(resolved);
-                }
-            }
-            for (rel_f, _) in &sp.related_projectiles {
-                let resolved = index
-                    .lookup_entity_idx(rel_f)
-                    .map(|idx| index.entities[idx].entity_key.clone())
-                    .unwrap_or_else(|| rel_f.clone());
-                proj_keys.insert(resolved);
-            }
-        }
-        if !proj_keys.is_empty() {
-            index
-                .groups
-                .insert(SPELL_PROJECTILE_GROUP.to_string(), proj_keys);
-        }
-    }
 
     let initial_lang = index.active_language.clone();
     apply_language_to_index(&mut index, &initial_lang);
@@ -610,7 +588,9 @@ fn load_groups_into_index(conn: &Connection, index: &mut NoitaIndex) {
     if let Ok(mut stmt) = conn.prepare("SELECT name FROM entity_groups_v2") {
         if let Ok(rows) = stmt.query_map([], |r| r.get::<_, String>(0)) {
             for gname in rows.flatten() {
-                index.groups.entry(gname).or_default();
+                if gname != "spell projectiles" {
+                    index.groups.entry(gname).or_default();
+                }
             }
         }
     }
@@ -620,7 +600,9 @@ fn load_groups_into_index(conn: &Connection, index: &mut NoitaIndex) {
             Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
         }) {
             for (gname, key) in rows.flatten() {
-                index.groups.entry(gname).or_default().insert(key);
+                if gname != "spell projectiles" {
+                    index.groups.entry(gname).or_default().insert(key);
+                }
             }
         }
     }
@@ -634,6 +616,9 @@ fn load_groups_into_index(conn: &Connection, index: &mut NoitaIndex) {
             Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?))
         }) {
             for (gname, ekey) in rows.flatten() {
+                if gname == "spell projectiles" {
+                    continue;
+                }
                 let set = index.groups.entry(gname).or_default();
                 if let Some(k) = ekey {
                     set.insert(k);

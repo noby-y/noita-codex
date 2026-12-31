@@ -18,5 +18,5 @@ pub use merge::load_merged_index;
 pub use translations::{apply_language_to_index, merge_disk_translations_into_index};
 pub use types::{
     AttrValue, BuildConfig, BuildModConfig, BuildProgress, IndexedAttr, IndexedComponent,
-    IndexedEntity, IndexedSpell, NoitaIndex, SPELL_EXTRA_ENTITY_GROUP, SPELL_PROJECTILE_GROUP,
+    IndexedEntity, IndexedSpell, NoitaIndex, SPELL_EXTRA_ENTITY_GROUP,
 };
