@@ -409,8 +409,15 @@ pub fn load_index_from_sqlite(path: &Path, docs: &ComponentDocs) -> Result<Noita
     ) {
         if let Ok(rows) = stmt.query_map([], |r| {
             let props_raw: String = r.get(11)?;
-            let properties: BTreeMap<String, String> =
+            let mut properties: BTreeMap<String, String> =
                 serde_json::from_str(&props_raw).unwrap_or_default();
+            crate::spells::apply_spell_defaults(&mut properties);
+            let raw_type: String = r.get(6)?;
+            let spell_type = if raw_type.trim().is_empty() {
+                "ACTION_TYPE_PROJECTILE".to_string()
+            } else {
+                raw_type
+            };
             Ok(IndexedSpell {
                 id: r.get(0)?,
                 action_id: r.get(1)?,
@@ -418,10 +425,10 @@ pub fn load_index_from_sqlite(path: &Path, docs: &ComponentDocs) -> Result<Noita
                 name_key: r.get(3)?,
                 display_name: r.get(4)?,
                 description: r.get(5)?,
-                spell_type: r.get(6)?,
+                spell_type,
                 sprite: r.get(7)?,
-                mana: r.get(8)?,
-                max_uses: r.get(9)?,
+                mana: r.get::<_, Option<f64>>(8)?.or(Some(10.0)),
+                max_uses: r.get::<_, Option<i64>>(9)?.or(Some(-1)),
                 price: r.get(10)?,
                 properties,
                 effects: Vec::new(),

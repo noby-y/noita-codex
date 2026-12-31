@@ -45,6 +45,46 @@ pub struct Spell {
     pub extra_entities: Vec<String>,
 }
 
+/// Default property values initialized by Noita for every spell entry when omitted in Lua.
+pub const SPELL_PROPERTY_DEFAULTS: &[(&str, &str)] = &[
+    ("id", ""),
+    ("name", ""),
+    ("description", ""),
+    ("sprite", ""),
+    (
+        "sprite_unidentified",
+        "data/ui_gfx/gun_actions/unidentified.png",
+    ),
+    ("type", "ACTION_TYPE_PROJECTILE"),
+    ("spawn_level", ""),
+    ("spawn_probability", ""),
+    ("spawn_requires_flag", ""),
+    ("spawn_manual_unlock", "false"),
+    ("max_uses", "-1"),
+    ("custom_xml_file", ""),
+    ("mana", "10"),
+    ("is_dangerous_blast", "false"),
+    ("draw_many_count", "0"),
+    ("ai_never_uses", "false"),
+    ("never_unlimited", "false"),
+];
+
+/// Inserts any omitted Noita spell properties using [`SPELL_PROPERTY_DEFAULTS`].
+pub fn apply_spell_defaults(properties: &mut BTreeMap<String, String>) {
+    for &(key, default_val) in SPELL_PROPERTY_DEFAULTS {
+        properties
+            .entry(key.to_string())
+            .or_insert_with(|| default_val.to_string());
+    }
+    if properties
+        .get("type")
+        .map(|s| s.trim().is_empty())
+        .unwrap_or(true)
+    {
+        properties.insert("type".to_string(), "ACTION_TYPE_PROJECTILE".to_string());
+    }
+}
+
 /// Parses a Lua file and extracts all spell definitions found in its AST.
 pub fn load_spells_from_lua(path: &Path, source_origin: &str) -> Result<Vec<Spell>, String> {
     let raw = fs::read_to_string(path)
@@ -447,6 +487,7 @@ fn read_spell_entry(
         }
     }
 
+    apply_spell_defaults(&mut properties);
     let action_id = properties.get("id").cloned().unwrap_or_default();
 
     Spell {

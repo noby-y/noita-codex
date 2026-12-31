@@ -126,6 +126,22 @@ impl SpellField {
             | SpellField::From => AdvCmpOp::Has,
         }
     }
+
+    /// Canonical result column key registered when this spell field is queried.
+    pub fn column_key(self) -> &'static str {
+        match self {
+            SpellField::Id => "id",
+            SpellField::Name => "name",
+            SpellField::DisplayName => "display_name",
+            SpellField::Description => "description",
+            SpellField::SpellType => "type",
+            SpellField::Mana => "mana",
+            SpellField::Price => "price",
+            SpellField::MaxUses => "max_uses",
+            SpellField::ExtraEntity => "extra_entity",
+            SpellField::From => "from",
+        }
+    }
 }
 
 /// Semantic token category for syntax highlighting in the query editor.

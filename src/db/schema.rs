@@ -333,14 +333,24 @@ pub(super) fn write_sqlite(
         let description = translations
             .resolve(desc_key.as_deref(), primary_lang)
             .or(desc_key);
-        let spell_type = sp.properties.get("type").cloned().unwrap_or_default();
+        let spell_type = sp
+            .properties
+            .get("type")
+            .filter(|s| !s.trim().is_empty())
+            .cloned()
+            .unwrap_or_else(|| "ACTION_TYPE_PROJECTILE".to_string());
         let sprite = sp.properties.get("sprite").cloned().unwrap_or_default();
-        let mana = sp.properties.get("mana").and_then(|s| s.parse::<f64>().ok());
+        let mana = sp
+            .properties
+            .get("mana")
+            .and_then(|s| s.parse::<f64>().ok())
+            .or(Some(10.0));
         let max_uses = sp
             .properties
             .get("max_uses")
             .and_then(|s| s.parse::<f64>().ok())
-            .map(|n| n as i64);
+            .map(|n| n as i64)
+            .or(Some(-1));
         let price = sp
             .properties
             .get("price")

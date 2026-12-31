@@ -458,6 +458,7 @@ impl<'a> Parser<'a> {
                                 false,
                                 op,
                             )?;
+                            let _ = self.register_column("spell", None, field.column_key());
                             Ok(AdvExpr::SpellFieldFilter {
                                 field,
                                 op,

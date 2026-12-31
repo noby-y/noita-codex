@@ -1097,21 +1097,50 @@ fn spell_column_value(
             })
             .collect::<Vec<_>>()
             .join(", "),
-        "spell" => {
-            if !col.attr.contains('*') {
-                sp.properties
-                    .get(&col.attr)
-                    .cloned()
-                    .unwrap_or_default()
-            } else {
-                sp.properties
-                    .iter()
-                    .filter(|(k, _)| matches_name_pattern(k, &col.attr))
-                    .map(|(k, v)| format!("{k}: {v}"))
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            }
-        }
+        "spell" => match col.attr.as_str() {
+            "id" => sp.action_id.clone(),
+            "name" => sp
+                .display_name
+                .as_deref()
+                .filter(|s| !s.is_empty())
+                .or(sp.name_key.as_deref())
+                .unwrap_or(&sp.action_id)
+                .to_string(),
+            "display_name" => sp.display_name.clone().unwrap_or_default(),
+            "description" => sp.description.clone().unwrap_or_default(),
+            "type" => sp.spell_type.clone(),
+            "mana" => sp
+                .mana
+                .map(|m| m.to_string())
+                .or_else(|| sp.properties.get("mana").cloned())
+                .unwrap_or_default(),
+            "price" => sp
+                .price
+                .map(|p| p.to_string())
+                .or_else(|| sp.properties.get("price").cloned())
+                .unwrap_or_default(),
+            "max_uses" => sp
+                .max_uses
+                .map(|u| u.to_string())
+                .or_else(|| sp.properties.get("max_uses").cloned())
+                .unwrap_or_default(),
+            "extra_entity" => sp
+                .extra_entities
+                .iter()
+                .chain(sp.related_extra_entities.iter())
+                .cloned()
+                .collect::<Vec<_>>()
+                .join(", "),
+            "from" => sp.source_origin.clone(),
+            attr if !attr.contains('*') => sp.properties.get(attr).cloned().unwrap_or_default(),
+            attr => sp
+                .properties
+                .iter()
+                .filter(|(k, _)| matches_name_pattern(k, attr))
+                .map(|(k, v)| format!("{k}: {v}"))
+                .collect::<Vec<_>>()
+                .join(", "),
+        },
         "projectile" => sp
             .projectiles
             .first()
